@@ -195,9 +195,9 @@ Probes nginx's internal Unix socket (`/run/shm/nginx-health.sock` -> `/healthz`)
 | Base OS | `Debian 13.8 (13.8-slim)` |
 | Architectures | `linux/amd64, linux/arm64` |
 | Uncompressed size (per arch) | `amd64: 248.2 MB, arm64: 1120.1 MB` |
-| Last verified build (UTC) | `2026-11-28` |
-| Published multi-arch digest | `dgcosenza/fnxvm@sha256:87fee553e2106f5e5c23d773e56c126cf737961abff99abf3a3837c0152a0ac2` |
-| GHCR mirror | `ghcr.io/dgcosenza/fnxvm@sha256:87fee553e2106f5e5c23d773e56c126cf737961abff99abf3a3837c0152a0ac2` |
+| Last verified build (UTC) | `2026-11-29` |
+| Published multi-arch digest | `dgcosenza/fnxvm@sha256:8f231310f2303982cf817bb27cf6fa2aeae013554f6e4239fb8484b33dc0dda1` |
+| GHCR mirror | `ghcr.io/dgcosenza/fnxvm@sha256:8f231310f2303982cf817bb27cf6fa2aeae013554f6e4239fb8484b33dc0dda1` |
 | Supply chain | Cosign OIDC signed + SPDX & CycloneDX SBOM attestations + SLSA Build L3 provenance |
 | Security gate (Trivy + Grype on SBOM) | **0 fixable findings of any severity** (76 upstream-unfixed) |
 

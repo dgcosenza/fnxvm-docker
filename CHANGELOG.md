@@ -7,6 +7,23 @@ Maintained by **Daniel G. Cosenza from FNX Labs**.
 
 <!-- changelog:auto -->
 
+## [6.06.5] — 2026-11-30
+
+### Automated Daily Build
+- Verified components: dockur/windows `6.06`, qemus/qemu `7.50`, Base OS `Debian 13.8 (13.8-slim)`.
+- Verified guest OS resolvers (HTTP 200): windows `Windows 11 (win11x64, build 26100.4349)`, haiku `R1/beta6 (amd64)`, freebsd `15.1-RELEASE`, daemonarchy `1.5.1 (FreeBSD 16.0-CURRENT, no LTS)`, debian `13.8.0 (GNOME / KDE)`, ubuntu `26.04.1 LTS`, omarchy `4.5.0 (rolling, no LTS)`.
+- Architectures verified: `linux/amd64, linux/arm64` (native QEMU/noVNC smoke tests + Dive efficiency gate).
+- Upstream tracking:
+  - **dockur/windows:** `6.06` -> `6.06`
+  - **qemus/qemu:** `7.50` -> `7.50`
+  - **Base image:** `debian:13.8-slim` pinned at `sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0`
+  - **Go builder:** `golang:1.27.4-trixie` pinned at `sha256:430985542100b871e108ccc00e8dcc5eef08ca14ee5825e98ebf563d8ffec4ee`
+  - `windows`: `Windows 11 (win11x64, build 26100.4349)`
+- CVEs resolved since previous scan: `CVE-2026-86139`.
+- Published multi-arch digest (Docker Hub + GHCR): `dgcosenza/fnxvm@sha256:745b83ed281d62eb87c13bea2f5aa04dc3c9aae07268f015728048a4bf84c71f` (Cosign OIDC signed + SPDX/CycloneDX SBOM + SLSA L3 provenance).
+
+---
+
 ## [6.06.5] — 2026-11-29
 
 ### Automated Daily Build

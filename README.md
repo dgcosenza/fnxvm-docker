@@ -195,11 +195,11 @@ Probes nginx's internal Unix socket (`/run/shm/nginx-health.sock` -> `/healthz`)
 | Base OS | `Debian 13.8 (13.8-slim)` |
 | Architectures | `linux/amd64, linux/arm64` |
 | Uncompressed size (per arch) | `amd64: 248.2 MB, arm64: 1120.1 MB` |
-| Last verified build (UTC) | `2026-11-29` |
-| Published multi-arch digest | `dgcosenza/fnxvm@sha256:8f231310f2303982cf817bb27cf6fa2aeae013554f6e4239fb8484b33dc0dda1` |
-| GHCR mirror | `ghcr.io/dgcosenza/fnxvm@sha256:8f231310f2303982cf817bb27cf6fa2aeae013554f6e4239fb8484b33dc0dda1` |
+| Last verified build (UTC) | `2026-11-30` |
+| Published multi-arch digest | `dgcosenza/fnxvm@sha256:745b83ed281d62eb87c13bea2f5aa04dc3c9aae07268f015728048a4bf84c71f` |
+| GHCR mirror | `ghcr.io/dgcosenza/fnxvm@sha256:745b83ed281d62eb87c13bea2f5aa04dc3c9aae07268f015728048a4bf84c71f` |
 | Supply chain | Cosign OIDC signed + SPDX & CycloneDX SBOM attestations + SLSA Build L3 provenance |
-| Security gate (Trivy + Grype on SBOM) | **0 fixable findings of any severity** (76 upstream-unfixed) |
+| Security gate (Trivy + Grype on SBOM) | **0 fixable findings of any severity** (75 upstream-unfixed) |
 
 **Guest OS versions resolved at last build (resolved dynamically at runtime):**
 

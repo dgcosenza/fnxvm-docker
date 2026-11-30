@@ -62,6 +62,7 @@ def build_readme_block(meta: dict, bullets: list[str]) -> str:
     ghcr = meta.get("ghcr_digest") or ""
     if ghcr:
         rows.append(f"| GHCR mirror | `{ghcr}` |")
+        rows.append(f"| GitLab mirror | `{ghcr.replace('ghcr.io/dgcosenza/', 'registry.gitlab.com/dgcosenza/containers/')}` |")
     if meta.get("signed"):
         rows.append(
             "| Supply chain | Cosign OIDC signed + SPDX & CycloneDX SBOM attestations + SLSA Build L3 provenance |"
@@ -176,7 +177,7 @@ def update_changelog(
         )
     if digest:
         entry_lines.append(
-            f"- Published multi-arch digest (Docker Hub + GHCR): `{digest}` "
+            f"- Published multi-arch digest (Docker Hub + GHCR + GitLab): `{digest}` "
             "(Cosign OIDC signed + SPDX/CycloneDX SBOM + SLSA L3 provenance)."
         )
     entry_block = "\n".join(entry_lines)

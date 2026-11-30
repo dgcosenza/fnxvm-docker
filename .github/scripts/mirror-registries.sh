@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Mirror identical OCI digests and keyless Cosign signatures from GHCR to
-# optional secondary public container registries when their credentials are
+# GitLab Container Registry when GITLAB_USERNAME and GITLAB_TOKEN are
 # configured as repository secrets.
 #
 # Maintainer: Daniel G. Cosenza from FNX Labs
@@ -9,10 +9,7 @@
 #   mirror-registries.sh --spec "<slug>|<digest>|<tag1,tag2,...>" [--spec ...]
 #
 # Optional environment variables (skip registry cleanly when unset):
-#   QUAY_USERNAME, QUAY_TOKEN, QUAY_NAMESPACE (default: dgcosenza)
 #   GITLAB_USERNAME, GITLAB_TOKEN, GITLAB_NAMESPACE (default: dgcosenza/containers)
-#   CODEBERG_USERNAME, CODEBERG_TOKEN, CODEBERG_NAMESPACE (default: dgcosenza)
-#   ECR_PUBLIC_ALIAS, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY
 set -euo pipefail
 
 SOURCE_OWNER="${SOURCE_OWNER:-dgcosenza}"
@@ -39,7 +36,6 @@ fi
 mirror_to_registry() {
   local label="$1"
   local target_prefix="$2"
-  local create_ecr="${3:-false}"
 
   for spec in "${SPECS[@]}"; do
     IFS='|' read -r slug digest tags_csv <<< "$spec"
@@ -50,10 +46,6 @@ mirror_to_registry() {
 
     local src_ref="ghcr.io/${SOURCE_OWNER}/${slug}@${digest}"
     local dst_repo="${target_prefix}/${slug}"
-
-    if [ "$create_ecr" = "true" ] && command -v aws >/dev/null 2>&1; then
-      aws ecr-public create-repository --region us-east-1 --repository-name "${slug}" >/dev/null 2>&1 || true
-    fi
 
     IFS=',' read -r -a tag_arr <<< "$tags_csv"
     local first_tag="${tag_arr[0]}"
@@ -77,7 +69,6 @@ mirror_to_registry() {
     if command -v cosign >/dev/null 2>&1; then
       echo "==> [${label}] Signing ${dst_repo}@${digest} with Cosign OIDC"
       cosign sign --yes "${dst_repo}@${digest}"
-      # Sign each platform manifest digest when the target is an OCI index
       local plat_digests
       plat_digests="$(crane manifest "${src_ref}" | jq -r '.manifests[]? | select((.platform.os // "") != "" and (.platform.os // "") != "unknown") | .digest' || true)"
       local pd
@@ -88,37 +79,10 @@ mirror_to_registry() {
   done
 }
 
-# 1. Red Hat Quay.io
-if [ -n "${QUAY_USERNAME:-}" ] && [ -n "${QUAY_TOKEN:-}" ]; then
-  QUAY_NS="${QUAY_NAMESPACE:-${SOURCE_OWNER}}"
-  printf '%s' "${QUAY_TOKEN}" | crane auth login quay.io -u "${QUAY_USERNAME}" --password-stdin
-  mirror_to_registry "Quay.io" "quay.io/${QUAY_NS}" "false"
-else
-  echo "Skipping Quay.io mirror (QUAY_USERNAME/QUAY_TOKEN not configured)."
-fi
-
-# 2. GitLab Container Registry
 if [ -n "${GITLAB_USERNAME:-}" ] && [ -n "${GITLAB_TOKEN:-}" ]; then
   GITLAB_NS="${GITLAB_NAMESPACE:-${SOURCE_OWNER}/containers}"
   printf '%s' "${GITLAB_TOKEN}" | crane auth login registry.gitlab.com -u "${GITLAB_USERNAME}" --password-stdin
-  mirror_to_registry "GitLab" "registry.gitlab.com/${GITLAB_NS}" "false"
+  mirror_to_registry "GitLab" "registry.gitlab.com/${GITLAB_NS}"
 else
-  echo "Skipping GitLab Container Registry mirror (GITLAB_USERNAME/GITLAB_TOKEN not configured)."
-fi
-
-# 3. Codeberg Container Registry
-if [ -n "${CODEBERG_USERNAME:-}" ] && [ -n "${CODEBERG_TOKEN:-}" ]; then
-  CODEBERG_NS="${CODEBERG_NAMESPACE:-${SOURCE_OWNER}}"
-  printf '%s' "${CODEBERG_TOKEN}" | crane auth login codeberg.org -u "${CODEBERG_USERNAME}" --password-stdin
-  mirror_to_registry "Codeberg" "codeberg.org/${CODEBERG_NS}" "false"
-else
-  echo "Skipping Codeberg Container Registry mirror (CODEBERG_USERNAME/CODEBERG_TOKEN not configured)."
-fi
-
-# 4. Amazon ECR Public
-if [ -n "${ECR_PUBLIC_ALIAS:-}" ] && [ -n "${AWS_ACCESS_KEY_ID:-}" ] && [ -n "${AWS_SECRET_ACCESS_KEY:-}" ]; then
-  aws ecr-public get-login-password --region us-east-1 | crane auth login public.ecr.aws -u AWS --password-stdin
-  mirror_to_registry "Amazon ECR Public" "public.ecr.aws/${ECR_PUBLIC_ALIAS}" "true"
-else
-  echo "Skipping Amazon ECR Public mirror (ECR_PUBLIC_ALIAS/AWS credentials not configured)."
+  echo "Skipping GitLab mirror (GITLAB_USERNAME/GITLAB_TOKEN not configured)."
 fi

@@ -23,7 +23,7 @@
 [![Last Commit](https://img.shields.io/github/last-commit/dgcosenza/fnxvm-docker?logo=github)](https://github.com/dgcosenza/fnxvm-docker/commits/main)
 [![Docker Pulls](https://img.shields.io/docker/pulls/dgcosenza/fnxvm?logo=docker&logoColor=white)](https://hub.docker.com/r/dgcosenza/fnxvm)
 [![Docker Image Size](https://img.shields.io/docker/image-size/dgcosenza/fnxvm/latest?logo=docker&logoColor=white)](https://hub.docker.com/r/dgcosenza/fnxvm)
-[![Registries: Docker Hub + GHCR](https://img.shields.io/badge/registries-Docker%20Hub%20%2B%20GHCR-2496ED?logo=docker&logoColor=white)](https://github.com/dgcosenza/fnxvm-docker/pkgs/container/fnxvm)
+[![Registries: Docker Hub + GHCR + GitLab](https://img.shields.io/badge/registries-Docker%20Hub%20%2B%20GHCR%20%2B%20GitLab-2496ED?logo=docker&logoColor=white)](https://github.com/dgcosenza/fnxvm-docker/pkgs/container/fnxvm)
 [![Packaging License: MIT](https://img.shields.io/badge/packaging-MIT-blue?logo=opensourceinitiative&logoColor=white)](https://github.com/dgcosenza/fnxvm-docker/blob/main/LICENSE)
 [![Upstream License](https://img.shields.io/badge/upstream-MIT-green?logo=opensourceinitiative&logoColor=white)](https://github.com/dgcosenza/fnxvm-docker/blob/main/THIRD-PARTY-NOTICES.md)
 [![GitHub Issues](https://img.shields.io/github/issues/dgcosenza/fnxvm-docker?logo=github)](https://github.com/dgcosenza/fnxvm-docker/issues)
@@ -34,6 +34,10 @@ Maintainer: Daniel G. Cosenza from FNX Labs
 **FNXVM** is a multi-OS QEMU/KVM virtual machine container on **Debian 13.8 (`debian:13.8-slim`)**. It combines [`qemus/qemu`](https://github.com/qemus/qemu) and [`dockur/windows`](https://github.com/dockur/windows) with an authenticated **noVNC** web viewer (HTTP Basic + bcrypt, optional built-in **HTTPS/WSS** via `WEB_TLS=Y`), password-protected **VNC**, **RDP** (`3389`), universal bidirectional **clipboard** (`qemu-vdagent`, RFB Extended Clipboard, and browser Async Clipboard API), and configurable **GPU acceleration** (`GPU=auto|virtio|virgl|qxl|std`).
 
 **No OS ISOs or proprietary media are ever bundled or redistributed.** When `OS=` is set, FNXVM resolves the latest official release from the vendor at runtime, downloads it, and verifies checksums and signatures before booting (fail-closed).
+
+- **Docker Hub:** [`dgcosenza/fnxvm`](https://hub.docker.com/r/dgcosenza/fnxvm)
+- **GitHub Container Registry (GHCR):** [`ghcr.io/dgcosenza/fnxvm`](https://github.com/dgcosenza/fnxvm-docker/pkgs/container/fnxvm) (identical signed multi-arch digest)
+- **GitLab Container Registry:** [`registry.gitlab.com/dgcosenza/containers/fnxvm`](https://gitlab.com/dgcosenza/containers/container_registry) (identical signed multi-arch digest)
 
 ## Supported tags
 
@@ -198,6 +202,7 @@ Probes nginx's internal Unix socket (`/run/shm/nginx-health.sock` -> `/healthz`)
 | Last verified build (UTC) | `2026-11-30` |
 | Published multi-arch digest | `dgcosenza/fnxvm@sha256:745b83ed281d62eb87c13bea2f5aa04dc3c9aae07268f015728048a4bf84c71f` |
 | GHCR mirror | `ghcr.io/dgcosenza/fnxvm@sha256:745b83ed281d62eb87c13bea2f5aa04dc3c9aae07268f015728048a4bf84c71f` |
+| GitLab mirror | `registry.gitlab.com/dgcosenza/containers/fnxvm@sha256:745b83ed281d62eb87c13bea2f5aa04dc3c9aae07268f015728048a4bf84c71f` |
 | Supply chain | Cosign OIDC signed + SPDX & CycloneDX SBOM attestations + SLSA Build L3 provenance |
 | Security gate (Trivy + Grype on SBOM) | **0 fixable findings of any severity** (75 upstream-unfixed) |
 

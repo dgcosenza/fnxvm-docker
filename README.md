@@ -37,13 +37,13 @@ Maintainer: Daniel G. Cosenza from FNX Labs
 
 - **Docker Hub:** [`dgcosenza/fnxvm`](https://hub.docker.com/r/dgcosenza/fnxvm)
 - **GitHub Container Registry (GHCR):** [`ghcr.io/dgcosenza/fnxvm`](https://github.com/dgcosenza/fnxvm-docker/pkgs/container/fnxvm) (identical signed multi-arch digest)
-- **GitLab Container Registry:** [`registry.gitlab.com/dgcosenza/containers/fnxvm`](https://gitlab.com/dgcosenza/containers/container_registry) (identical signed multi-arch digest)
+- **GitLab Container Registry:** [`registry.gitlab.com/dgcosenza/containers/fnxvm`](https://gitlab.com/dgcosenza/containers/container_registry/13089879) (identical signed multi-arch digest)
 
 ## Supported tags
 
 - `latest` — latest daily verified multi-arch build (`linux/amd64` + `linux/arm64`)
 - `<version>` — release version (e.g. `6.06.4`), `<version>-<YYYYMMDD>` (immutable; `.N` on same-day rebuilds), `sha-<short>`
-- Digest pinning (recommended): `dgcosenza/fnxvm@sha256:<digest>` / `ghcr.io/dgcosenza/fnxvm@sha256:<digest>` (identical Cosign-signed digests)
+- Digest pinning (recommended): `dgcosenza/fnxvm@sha256:<digest>` / `ghcr.io/dgcosenza/fnxvm@sha256:<digest>` / `registry.gitlab.com/dgcosenza/containers/fnxvm@sha256:<digest>` (identical Cosign-signed digests)
 
 ## Supported guest operating systems
 
@@ -262,7 +262,7 @@ docker build -t fnxvm:local .
 
 ## Update policy
 
-`.github/workflows/daily.yml` runs daily with `--no-cache` on `amd64` + `arm64`: resolves upstreams, base digests, and all 7 OSes; runs container, RFB clipboard, Playwright noVNC, GPU, auth, TLS, live `gpgv`/checksum, and resolver tests; gates on Dive (`>=95%`), Trivy, and Grype (0 fixable of any severity); publishes Cosign-signed digests + SBOMs + SLSA L3 to GHCR, Docker Hub, and Releases; updates `versions.json`/`README.md`/`CHANGELOG.md` + Hub overview; manages `ci-failure` issues.
+`.github/workflows/daily.yml` runs daily with `--no-cache` on `amd64` + `arm64`: resolves upstreams, base digests, and all 7 OSes; runs container, RFB clipboard, Playwright noVNC, GPU, auth, TLS, live `gpgv`/checksum, and resolver tests; gates on Dive (`>=95%`), Trivy, and Grype (0 fixable of any severity); publishes Cosign-signed digests + SBOMs + SLSA L3 to GHCR, Docker Hub, GitLab Container Registry, and GitHub Releases; updates `versions.json`/`README.md`/`CHANGELOG.md` + Hub overview; manages `ci-failure` issues.
 
 ## Design decisions
 

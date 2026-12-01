@@ -4,7 +4,7 @@
 # Never redistributes OS media; downloads and verifies official vendor ISOs at runtime.
 # Maintainer: Daniel G. Cosenza from FNX Labs
 
-ARG GO_BASE=golang:1.27.4-trixie@sha256:430985542100b871e108ccc00e8dcc5eef08ca14ee5825e98ebf563d8ffec4ee
+ARG GO_BASE=golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28
 ARG DEBIAN_BASE=debian:13.8-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 ARG FNXVM_VERSION=6.06.5
 ARG FNXVM_RELEASE=5

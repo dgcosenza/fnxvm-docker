@@ -172,7 +172,7 @@ jobs:
           context: .
           platforms: ${{ matrix.platform }}
           load: true
-          no-cache: ${{ github.event_name == 'schedule' }}
+          no-cache: ${{ github.event_name != 'pull_request' }}
           tags: |
             ${{ env.IMAGE_NAME }}:ci-candidate-${{ matrix.arch }}
           build-args: |
@@ -580,24 +580,15 @@ jobs:
           subject-digest: ${{ steps.index.outputs.index_digest }}
           push-to-registry: true
 
-      - name: Mirror identical signed digests to optional OCI registries (Quay.io, GitLab, Codeberg, ECR Public)
+      - name: Mirror identical signed digests to GitLab Container Registry
         shell: bash
         env:
           VER: ${{ needs.resolve.outputs.fnxvm_version }}
           DATE_TAG: ${{ steps.index.outputs.date_tag }}
           INDEX_DIGEST: ${{ steps.index.outputs.index_digest }}
-          QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
-          QUAY_TOKEN: ${{ secrets.QUAY_TOKEN }}
-          QUAY_NAMESPACE: ${{ secrets.QUAY_NAMESPACE }}
           GITLAB_USERNAME: ${{ secrets.GITLAB_USERNAME }}
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
           GITLAB_NAMESPACE: ${{ secrets.GITLAB_NAMESPACE }}
-          CODEBERG_USERNAME: ${{ secrets.CODEBERG_USERNAME }}
-          CODEBERG_TOKEN: ${{ secrets.CODEBERG_TOKEN }}
-          CODEBERG_NAMESPACE: ${{ secrets.CODEBERG_NAMESPACE }}
-          ECR_PUBLIC_ALIAS: ${{ secrets.ECR_PUBLIC_ALIAS }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
         run: |
           SHA_TAG="sha-${GITHUB_SHA::7}"
           bash .github/scripts/mirror-registries.sh --spec "fnxvm|${INDEX_DIGEST}|latest,${VER},${DATE_TAG},${SHA_TAG}"

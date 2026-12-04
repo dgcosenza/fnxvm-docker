@@ -20,8 +20,7 @@ Maintained by **Daniel G. Cosenza from FNX Labs**.
   - **Go builder:** `golang:1.27.4-trixie` pinned at `sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28`
   - `windows`: `Windows 11 (win11x64, build 26100.4349)`
 - Vulnerability gate: **0 fixable findings of any severity** in Trivy and Grype (SBOM scan) (78 upstream-unfixed).
-- Published multi-arch digest (Docker Hub + GHCR + GitLab): `dgcosenza/fnxvm@sha256:7dc2e10a7f267fc4c29293daa3301ab2d4bbc155432950b5f5818f595c45eb66` (Cosign OIDC signed + SPDX/CycloneDX SBOM + SLSA L3 provenance).
-
+- Published multi-arch digest (Docker Hub + GHCR + GitLab): `dgcosenza/fnxvm@sha256:d24df0a5060bd226ec71b660d51a27f661bca947134823ecdf7f7db45f2a8178` (Cosign OIDC signed + SPDX/CycloneDX SBOM + SLSA L3 provenance).
 ---
 
 ## [6.06.5] — 2026-12-03

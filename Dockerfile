@@ -103,6 +103,7 @@ WORKDIR /build
 COPY web/vnc /build/novnc-override
 COPY web/img/favicon.svg /build/favicon.svg
 COPY keys /build/keys
+COPY requirements-qmp.txt /build/requirements-qmp.txt
 
 RUN set -eu \
     && mkdir -p /out/bin /out/novnc /out/python /out/keys \
@@ -128,7 +129,7 @@ RUN set -eu \
     && printf '%s\n' "${FNXVM_VERSION}" > /out/novnc/version \
     # 3. Install pure-Python qemu.qmp into isolated target (no pip in runtime image)
     && python3 -m pip install --no-cache-dir --break-system-packages --root-user-action=ignore \
-         --target /out/python "qemu.qmp==${QMP_VERSION}" \
+         --require-hashes --no-deps --target /out/python -r /build/requirements-qmp.txt \
     # 4. Dearmor vendor GPG public keys for offline gpgv verification and assert
     #    every keyring imports cleanly with at least one public key and user ID
     && for asc in /build/keys/*.asc; do \

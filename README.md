@@ -198,13 +198,13 @@ Probes nginx's internal Unix socket (`/run/shm/nginx-health.sock` -> `/healthz`)
 | qemus/qemu | `7.50` |
 | Base OS | `Debian 13.8 (13.8-slim)` |
 | Architectures | `linux/amd64, linux/arm64` |
-| Uncompressed size (per arch) | `amd64: 251.2 MB, arm64: 1128.2 MB` |
-| Last verified build (UTC) | `2026-12-08` |
-| Published multi-arch digest | `dgcosenza/fnxvm@sha256:6af3a3b96ca5123d5e5e61e4e9a93fc3d0fb8136c3f096dc0372577a07169dee` |
-| GHCR mirror | `ghcr.io/dgcosenza/fnxvm@sha256:6af3a3b96ca5123d5e5e61e4e9a93fc3d0fb8136c3f096dc0372577a07169dee` |
-| GitLab mirror | `registry.gitlab.com/dgcosenza/containers/fnxvm@sha256:6af3a3b96ca5123d5e5e61e4e9a93fc3d0fb8136c3f096dc0372577a07169dee` |
+| Uncompressed size (per arch) | `amd64: 257.1 MB, arm64: 1154.3 MB` |
+| Last verified build (UTC) | `2026-12-10` |
+| Published multi-arch digest | `dgcosenza/fnxvm@sha256:37e4ecf97882e436340ee3e76d237d9f6526f5d5680c5a0be071ddff9a467548` |
+| GHCR mirror | `ghcr.io/dgcosenza/fnxvm@sha256:37e4ecf97882e436340ee3e76d237d9f6526f5d5680c5a0be071ddff9a467548` |
+| GitLab mirror | `registry.gitlab.com/dgcosenza/containers/fnxvm@sha256:37e4ecf97882e436340ee3e76d237d9f6526f5d5680c5a0be071ddff9a467548` |
 | Supply chain | Cosign OIDC signed + SPDX & CycloneDX SBOM attestations + SLSA Build L3 provenance |
-| Security gate (Trivy + Grype on SBOM) | **0 fixable findings of any severity** (79 upstream-unfixed) |
+| Security gate (Trivy + Grype on SBOM) | **0 fixable findings of any severity** (78 upstream-unfixed) |
 
 **Guest OS versions resolved at last build (resolved dynamically at runtime):**
 
@@ -216,13 +216,13 @@ Probes nginx's internal Unix socket (`/run/shm/nginx-health.sock` -> `/healthz`)
 | `daemonarchy` | `1.5.1 (FreeBSD 16.0-CURRENT, no LTS)` |
 | `debian` | `13.8.0 (GNOME / KDE)` |
 | `ubuntu` | `26.04.1 LTS` |
-| `omarchy` | `4.6.0 (rolling, no LTS)` |
+| `omarchy` | `4.6.1 (rolling, no LTS)` |
 
 **Recent upstream tracking:**
 - **dockur/windows:** `6.06` -> `6.06`
 - **qemus/qemu:** `7.50` -> `7.50`
 - **Base image:** `debian:13.8-slim` pinned at `sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0`
-- **Go builder:** `golang:1.27.4-trixie` pinned at `sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28`
+- **Go builder:** `golang:1.27.5-trixie` pinned at `sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001`
 - `windows`: `Windows 11 (win11x64, build 26100.4349)`
 <!-- versions:end -->
 

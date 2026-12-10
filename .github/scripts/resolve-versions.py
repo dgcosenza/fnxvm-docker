@@ -17,7 +17,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 DEBIAN_TAG = "13.8-slim"
-GO_TAG = "1.27.4-trixie"
+GO_TAG = "1.27.5-trixie"
 HELPER_PINS = {
     "qemus/websocketd": "WEBSOCKETD_VERSION",
     "qemus/boot-logo": "BOOT_LOGO_VERSION",

@@ -199,12 +199,12 @@ Probes nginx's internal Unix socket (`/run/shm/nginx-health.sock` -> `/healthz`)
 | Base OS | `Debian 13.8 (13.8-slim)` |
 | Architectures | `linux/amd64, linux/arm64` |
 | Uncompressed size (per arch) | `amd64: 257.1 MB, arm64: 1154.3 MB` |
-| Last verified build (UTC) | `2026-12-10` |
-| Published multi-arch digest | `dgcosenza/fnxvm@sha256:37e4ecf97882e436340ee3e76d237d9f6526f5d5680c5a0be071ddff9a467548` |
-| GHCR mirror | `ghcr.io/dgcosenza/fnxvm@sha256:37e4ecf97882e436340ee3e76d237d9f6526f5d5680c5a0be071ddff9a467548` |
-| GitLab mirror | `registry.gitlab.com/dgcosenza/containers/fnxvm@sha256:37e4ecf97882e436340ee3e76d237d9f6526f5d5680c5a0be071ddff9a467548` |
+| Last verified build (UTC) | `2026-12-11` |
+| Published multi-arch digest | `dgcosenza/fnxvm@sha256:f834bc2fde5048d8b901297c53440ae93a4deddb9e0d9a9d8f92e71341fc5c20` |
+| GHCR mirror | `ghcr.io/dgcosenza/fnxvm@sha256:f834bc2fde5048d8b901297c53440ae93a4deddb9e0d9a9d8f92e71341fc5c20` |
+| GitLab mirror | `registry.gitlab.com/dgcosenza/containers/fnxvm@sha256:f834bc2fde5048d8b901297c53440ae93a4deddb9e0d9a9d8f92e71341fc5c20` |
 | Supply chain | Cosign OIDC signed + SPDX & CycloneDX SBOM attestations + SLSA Build L3 provenance |
-| Security gate (Trivy + Grype on SBOM) | **0 fixable findings of any severity** (78 upstream-unfixed) |
+| Security gate (Trivy + Grype on SBOM) | **0 fixable findings of any severity** (79 upstream-unfixed) |
 
 **Guest OS versions resolved at last build (resolved dynamically at runtime):**
 
@@ -222,7 +222,7 @@ Probes nginx's internal Unix socket (`/run/shm/nginx-health.sock` -> `/healthz`)
 - **dockur/windows:** `6.06` -> `6.06`
 - **qemus/qemu:** `7.50` -> `7.50`
 - **Base image:** `debian:13.8-slim` pinned at `sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0`
-- **Go builder:** `golang:1.27.5-trixie` pinned at `sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001`
+- **Go builder:** `golang:1.27.5-trixie` pinned at `sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c`
 - `windows`: `Windows 11 (win11x64, build 26100.4349)`
 <!-- versions:end -->
 

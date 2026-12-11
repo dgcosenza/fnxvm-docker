@@ -7,6 +7,23 @@ Maintained by **Daniel G. Cosenza from FNX Labs**.
 
 <!-- changelog:auto -->
 
+## [6.06.5] — 2026-12-11
+
+### Automated Daily Build
+- Verified components: dockur/windows `6.06`, qemus/qemu `7.50`, Base OS `Debian 13.8 (13.8-slim)`.
+- Verified guest OS resolvers (HTTP 200): windows `Windows 11 (win11x64, build 26100.4349)`, haiku `R1/beta6 (amd64)`, freebsd `15.1-RELEASE`, daemonarchy `1.5.1 (FreeBSD 16.0-CURRENT, no LTS)`, debian `13.8.0 (GNOME / KDE)`, ubuntu `26.04.1 LTS`, omarchy `4.6.1 (rolling, no LTS)`.
+- Architectures verified: `linux/amd64, linux/arm64` (native QEMU/noVNC smoke tests + Dive efficiency gate).
+- Upstream tracking:
+  - **dockur/windows:** `6.06` -> `6.06`
+  - **qemus/qemu:** `7.50` -> `7.50`
+  - **Base image:** `debian:13.8-slim` pinned at `sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0`
+  - **Go builder:** `golang:1.27.5-trixie` pinned at `sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c`
+  - `windows`: `Windows 11 (win11x64, build 26100.4349)`
+- Vulnerability gate: **0 fixable findings of any severity** in Trivy and Grype (SBOM scan) (79 upstream-unfixed).
+- Published multi-arch digest (Docker Hub + GHCR + GitLab): `dgcosenza/fnxvm@sha256:f834bc2fde5048d8b901297c53440ae93a4deddb9e0d9a9d8f92e71341fc5c20` (Cosign OIDC signed + SPDX/CycloneDX SBOM + SLSA L3 provenance).
+
+---
+
 ## [6.06.5] — 2026-12-10
 
 ### Automated Daily Build

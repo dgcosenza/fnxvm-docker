@@ -950,11 +950,11 @@ addDevice () {
   devType=$(lsblk -no TYPE "$diskDev" 2>/dev/null | head -n1)
 
   local result
-  result=$(fdisk -l "$diskDev" 2>/dev/null | grep -m 1 -o "(logical/physical): .*" | cut -c 21- || true)
+  result=$(fdisk -l "$diskDev" 2>/dev/null | grep -o "(logical/physical): .*" | sed -n "1p" | cut -c 21- || true)
 
   if [ -n "$result" ]; then
     logical="${result%% *}"
-    physical=$(echo "$result" | grep -m 1 -o "/ .*" | cut -c 3- || true)
+    physical=$(echo "$result" | grep -o "/ .*" | sed -n "1p" | cut -c 3- || true)
     physical="${physical%% *}"
   fi
 

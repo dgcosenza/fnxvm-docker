@@ -206,7 +206,7 @@ echo "healthy"
 wait_qemu_ready "$C1"
 
 C1_LOGS="$(docker logs "$C1" 2>&1)"
-echo "$C1_LOGS" | grep -q "printed ONCE" || {
+grep -q "printed ONCE" <<< "$C1_LOGS" || {
   echo "missing first-start credential banner in logs" >&2
   echo "$C1_LOGS" >&2
   exit 1
@@ -405,19 +405,19 @@ wait_healthy "$C2"
 wait_qemu_ready "$C2"
 
 C2_LOGS="$(docker logs "$C2" 2>&1)"
-if echo "$C2_LOGS" | grep -q "printed ONCE"; then
+if grep -q "printed ONCE" <<< "$C2_LOGS"; then
   echo "ERROR: restart printed first-start password banner again!" >&2
   exit 1
 fi
-if echo "$C2_LOGS" | grep -Fq "$GEN_PASS"; then
+if grep -Fq "$GEN_PASS" <<< "$C2_LOGS"; then
   echo "ERROR: restart leaked persisted web password!" >&2
   exit 1
 fi
-if echo "$C2_LOGS" | grep -Fq "$GEN_VNC"; then
+if grep -Fq "$GEN_VNC" <<< "$C2_LOGS"; then
   echo "ERROR: restart reprinted the persisted VNC password!" >&2
   exit 1
 fi
-echo "$C2_LOGS" | grep -q "persisted bcrypt hash" || {
+grep -q "persisted bcrypt hash" <<< "$C2_LOGS" || {
   echo "expected persisted bcrypt hash notice on restart" >&2
   echo "$C2_LOGS" >&2
   exit 1
@@ -465,7 +465,7 @@ wait_healthy "$C3"
 wait_qemu_ready "$C3"
 
 C3_LOGS="$(docker logs "$C3" 2>&1)"
-if echo "$C3_LOGS" | grep -Fq "$SMOKE_WEB_PW" || echo "$C3_LOGS" | grep -Fq "$SMOKE_VNC_PW"; then
+if grep -Fq "$SMOKE_WEB_PW" <<< "$C3_LOGS" || grep -Fq "$SMOKE_VNC_PW" <<< "$C3_LOGS"; then
   echo "ERROR: secret-file password leaked into container logs!" >&2
   exit 1
 fi
@@ -479,17 +479,17 @@ check_vnc_requires_auth "$VNC_PORT_3"
 docker exec -e SMOKE_VNC_PW="$SMOKE_VNC_PW" "$C3" bash -ceu '
   qpid="$(tr -d "[:space:]" < /run/shm/qemu.pid)"
   cmdline="$(tr "\0" " " < "/proc/${qpid}/cmdline")"
-  if echo "$cmdline" | grep -Fq "$SMOKE_VNC_PW"; then
+  if grep -Fq "$SMOKE_VNC_PW" <<< "$cmdline"; then
     echo "ERROR: VNC password leaked in QEMU cmdline!" >&2
     exit 1
   fi
   if [ "$(dpkg --print-architecture)" = "amd64" ]; then
-    echo "$cmdline" | grep -q -- "-device virtio-vga"
+    grep -q -- "-device virtio-vga" <<< "$cmdline"
   else
-    echo "$cmdline" | grep -q -- "-device virtio-gpu-pci"
+    grep -q -- "-device virtio-gpu-pci" <<< "$cmdline"
   fi
   # Verify RDP=Y forwards 3389 TCP and UDP in user-mode networking (passt or slirp)
-  if ! echo "$cmdline" | grep -q "hostfwd=tcp::3389-"; then
+  if ! grep -q "hostfwd=tcp::3389-" <<< "$cmdline"; then
     if ! ps -ef | grep -E "passt.*-t [^ ]*3389" | grep -vq grep; then
       echo "ERROR: expected RDP=Y to forward 3389/tcp in user-mode networking" >&2
       echo "cmdline: $cmdline" >&2
@@ -538,8 +538,8 @@ TLS_KEY="${TMPDIR_SMOKE}/storage-tls/.fnxvm-tls.key"
 test -s "$TLS_CRT" && test -s "$TLS_KEY" || { echo "missing persisted TLS cert/key" >&2; exit 1; }
 [ "$(stat -c '%a' "$TLS_KEY")" = "600" ] || { echo "expected 0600 on ${TLS_KEY}" >&2; exit 1; }
 TLS_TEXT="$(openssl x509 -in "$TLS_CRT" -noout -text)"
-echo "$TLS_TEXT" | grep -q "DNS:vm.example.test" || { echo "missing custom DNS SAN in TLS cert" >&2; exit 1; }
-echo "$TLS_TEXT" | grep -q "IP Address:192.0.2.10" || { echo "missing custom IP SAN in TLS cert" >&2; exit 1; }
+grep -q "DNS:vm.example.test" <<< "$TLS_TEXT" || { echo "missing custom DNS SAN in TLS cert" >&2; exit 1; }
+grep -q "IP Address:192.0.2.10" <<< "$TLS_TEXT" || { echo "missing custom IP SAN in TLS cert" >&2; exit 1; }
 TLS_FP_1="$(openssl x509 -in "$TLS_CRT" -noout -fingerprint -sha256)"
 
 WEB_PORT_5="$(docker port "$C5" 8006/tcp | head -n 1 | awk -F: '{print $NF}')"
@@ -614,12 +614,12 @@ wait_healthy "$C4"
 wait_qemu_ready "$C4"
 
 C4_LOGS="$(docker logs "$C4" 2>&1)"
-echo "$C4_LOGS" | grep -qi "falling back to software rendering" || {
+grep -qi "falling back to software rendering" <<< "$C4_LOGS" || {
   echo "expected VirGL fallback warning in logs" >&2
   echo "$C4_LOGS" >&2
   exit 1
 }
-echo "$C4_LOGS" | grep -qi "WEB_AUTH=N" || {
+grep -qi "WEB_AUTH=N" <<< "$C4_LOGS" || {
   echo "expected loud WEB_AUTH=N warning in logs" >&2
   echo "$C4_LOGS" >&2
   exit 1
@@ -633,7 +633,7 @@ check_vnc_requires_auth "$VNC_PORT_4"
 docker exec "$C4" bash -ceu '
   qpid="$(tr -d "[:space:]" < /run/shm/qemu.pid)"
   cmdline="$(tr "\0" " " < "/proc/${qpid}/cmdline")"
-  if echo "$cmdline" | grep -q "qemu-vdagent" || echo "$cmdline" | grep -q "com.redhat.spice.0"; then
+  if grep -q "qemu-vdagent" <<< "$cmdline" || grep -q "com.redhat.spice.0" <<< "$cmdline"; then
     echo "ERROR: clipboard devices present despite CLIPBOARD=N" >&2
     exit 1
   fi
@@ -652,33 +652,33 @@ echo "negative healthcheck test: ok"
 
 nonroot_user="$(docker run --rm --user vmuser --entrypoint whoami "$IMAGE")"
 [ "$nonroot_user" = "vmuser" ] || { echo "unexpected non-root user: ${nonroot_user}" >&2; exit 1; }
-docker run --rm --user vmuser --entrypoint fnxvm-resolve "$IMAGE" --list | grep -q "daemonarchy"
+docker run --rm --user vmuser --entrypoint fnxvm-resolve "$IMAGE" --list | grep "daemonarchy" >/dev/null
 echo "non-root (vmuser) execution: ok"
 
 if err_out="$(docker run --rm -e OS=not-a-valid-os "$IMAGE" 2>&1)"; then
   echo "expected unknown OS to fail fast" >&2
   exit 1
 fi
-echo "$err_out" | grep -qi "Valid OS values" || { echo "missing valid OS list in error: $err_out" >&2; exit 1; }
+grep -qi "Valid OS values" <<< "$err_out" || { echo "missing valid OS list in error: $err_out" >&2; exit 1; }
 echo "negative unknown OS test: ok"
 
 if err_out="$(docker run --rm -e OS=debian -e DESKTOP=invalid -e RESOLVE_ONLY=1 "$IMAGE" 2>&1)"; then
   echo "expected invalid DESKTOP to fail fast" >&2
   exit 1
 fi
-echo "$err_out" | grep -qi "gnome" || { echo "missing valid DESKTOP list in error: $err_out" >&2; exit 1; }
+grep -qi "gnome" <<< "$err_out" || { echo "missing valid DESKTOP list in error: $err_out" >&2; exit 1; }
 echo "negative invalid DESKTOP test: ok"
 
 if err_out="$(docker run --rm -e GPU=not-a-valid-gpu "$IMAGE" 2>&1)"; then
   echo "expected invalid GPU to fail fast" >&2
   exit 1
 fi
-echo "$err_out" | grep -qi "Valid GPU values" || { echo "missing valid GPU list in error: $err_out" >&2; exit 1; }
+grep -qi "Valid GPU values" <<< "$err_out" || { echo "missing valid GPU list in error: $err_out" >&2; exit 1; }
 echo "negative invalid GPU test: ok"
 
 # Resolver dry-run via entrypoint (RESOLVE_ONLY=1) and custom BOOT URL.
-docker run --rm -e RESOLVE_ONLY=1 -e OS=debian -e DESKTOP=gnome "$IMAGE" | grep -q "^ISO URL:"
-docker run --rm -e RESOLVE_ONLY=1 -e BOOT="https://example.invalid/custom.iso" "$IMAGE" | grep -q "https://example.invalid/custom.iso"
+docker run --rm -e RESOLVE_ONLY=1 -e OS=debian -e DESKTOP=gnome "$IMAGE" | grep "^ISO URL:" >/dev/null
+docker run --rm -e RESOLVE_ONLY=1 -e BOOT="https://example.invalid/custom.iso" "$IMAGE" | grep "https://example.invalid/custom.iso" >/dev/null
 echo "RESOLVE_ONLY=1 and custom BOOT: ok"
 
 # Windows unattended spice-vdagent staging helper: live official SHA-256 verify + fail-closed mismatch test

@@ -325,14 +325,14 @@ waitForShutdown() {
 hasFlag() {
 
   # Match a whitespace-delimited token in /proc/cpuinfo
-  grep -m1 '^flags[[:space:]]*:' /proc/cpuinfo | grep -Fqw -- "$1"
+  grep -m1 '^flags[[:space:]]*:' /proc/cpuinfo | grep -Fw -- "$1" >/dev/null
 
 }
 
 hasFeature() {
 
   # Match a whitespace-delimited token in /proc/cpuinfo
-  grep -m1 '^Features[[:space:]]*:' /proc/cpuinfo | grep -Fqw -- "$1"
+  grep -m1 '^Features[[:space:]]*:' /proc/cpuinfo | grep -Fw -- "$1" >/dev/null
 
 }
 
@@ -911,11 +911,11 @@ cpu() {
   ret=$(lscpu)
 
   if grep -qi "model name" <<< "$ret"; then
-    cpu=$(echo "$ret" | grep -m 1 -i 'model name' | cut -f 2 -d ":" | awk '{$1=$1}1' | sed 's# @.*##g' | sed s/"(R)"//g | sed 's/[^[:alnum:] ]\+/ /g' | sed 's/  */ /g')
+    cpu=$(echo "$ret" | grep -i 'model name' | sed -n '1p' | cut -f 2 -d ":" | awk '{$1=$1}1' | sed 's# @.*##g' | sed s/"(R)"//g | sed 's/[^[:alnum:] ]\+/ /g' | sed 's/  */ /g')
   fi
 
   if [ -z "${cpu// /}" ] && grep -qi "model:" <<< "$ret"; then
-    cpu=$(echo "$ret" | grep -m 1 -i 'model:' | cut -f 2 -d ":" | awk '{$1=$1}1' | sed 's# @.*##g' | sed s/"(R)"//g | sed 's/[^[:alnum:] ]\+/ /g' | sed 's/  */ /g')
+    cpu=$(echo "$ret" | grep -i 'model:' | sed -n '1p' | cut -f 2 -d ":" | awk '{$1=$1}1' | sed 's# @.*##g' | sed s/"(R)"//g | sed 's/[^[:alnum:] ]\+/ /g' | sed 's/  */ /g')
   fi
 
   cpu="${cpu// CPU/}"

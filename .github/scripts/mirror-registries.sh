@@ -3,6 +3,9 @@
 # GitLab Container Registry when GITLAB_USERNAME and GITLAB_TOKEN are
 # configured as repository secrets.
 #
+# Stages by immutable commit tag first, signs and verifies Cosign OIDC
+# signatures, and only then promotes public moving tags (e.g. latest).
+#
 # Maintainer: Daniel G. Cosenza from FNX Labs
 #
 # Usage:
@@ -33,6 +36,16 @@ if [ "${#SPECS[@]}" -eq 0 ]; then
   exit 2
 fi
 
+cosign_retry() {
+  local _a
+  for _a in 1 2 3; do
+    "$@" && return 0
+    echo "cosign attempt ${_a} failed; retrying in 5s..." >&2
+    sleep 5
+  done
+  return 1
+}
+
 mirror_to_registry() {
   local label="$1"
   local target_prefix="$2"
@@ -48,18 +61,22 @@ mirror_to_registry() {
     local dst_repo="${target_prefix}/${slug}"
 
     IFS=',' read -r -a tag_arr <<< "$tags_csv"
-    local first_tag="${tag_arr[0]}"
-
-    echo "==> [${label}] Copying ${src_ref} -> ${dst_repo}:${first_tag}"
-    crane copy "${src_ref}" "${dst_repo}:${first_tag}"
-
+    local stage_tag=""
     local t
-    for t in "${tag_arr[@]:1}"; do
-      [ -n "$t" ] && crane tag "${dst_repo}@${digest}" "$t"
+    for t in "${tag_arr[@]}"; do
+      case "$t" in
+        sha-*|*-sha-*) stage_tag="$t"; break ;;
+      esac
     done
+    if [ -z "$stage_tag" ]; then
+      stage_tag="${tag_arr[${#tag_arr[@]}-1]}"
+    fi
+
+    echo "==> [${label}] Staging ${src_ref} -> ${dst_repo}:${stage_tag}"
+    crane copy "${src_ref}" "${dst_repo}:${stage_tag}"
 
     local mirrored_digest
-    mirrored_digest="$(crane digest "${dst_repo}:${first_tag}")"
+    mirrored_digest="$(crane digest "${dst_repo}:${stage_tag}")"
     if [ "${mirrored_digest}" != "${digest}" ]; then
       echo "ERROR: [${label}] digest mismatch for ${dst_repo}: expected ${digest}, got ${mirrored_digest}" >&2
       exit 1
@@ -68,14 +85,28 @@ mirror_to_registry() {
 
     if command -v cosign >/dev/null 2>&1; then
       echo "==> [${label}] Signing ${dst_repo}@${digest} with Cosign OIDC"
-      cosign sign --yes "${dst_repo}@${digest}"
+      cosign_retry cosign sign --yes "${dst_repo}@${digest}"
       local plat_digests
       plat_digests="$(crane manifest "${src_ref}" | jq -r '.manifests[]? | select((.platform.os // "") != "" and (.platform.os // "") != "unknown") | .digest' || true)"
       local pd
       for pd in $plat_digests; do
-        [ -n "$pd" ] && cosign sign --yes "${dst_repo}@${pd}"
+        [ -n "$pd" ] && cosign_retry cosign sign --yes "${dst_repo}@${pd}"
       done
+      if [ -n "${GITHUB_REPOSITORY:-}" ]; then
+        echo "==> [${label}] Verifying Cosign OIDC signature before tag promotion"
+        cosign_retry cosign verify \
+          --certificate-identity-regexp="^https://github\.com/${GITHUB_REPOSITORY}/\.github/workflows/daily\.yml@refs/heads/main$" \
+          --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
+          "${dst_repo}@${digest}" >/dev/null
+      fi
     fi
+
+    echo "==> [${label}] Promoting verified tags on ${dst_repo}@${digest}"
+    for t in "${tag_arr[@]}"; do
+      if [ -n "$t" ] && [ "$t" != "$stage_tag" ]; then
+        crane tag "${dst_repo}@${digest}" "$t"
+      fi
+    done
   done
 }
 

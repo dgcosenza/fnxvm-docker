@@ -199,10 +199,10 @@ Probes nginx's internal Unix socket (`/run/shm/nginx-health.sock` -> `/healthz`)
 | Base OS | `Debian 13.8 (13.8-slim)` |
 | Architectures | `linux/amd64, linux/arm64` |
 | Uncompressed size (per arch) | `amd64: 257.1 MB, arm64: 1154.3 MB` |
-| Last verified build (UTC) | `2026-12-12` |
-| Published multi-arch digest | `dgcosenza/fnxvm@sha256:576f0b7eb8f3f127cc8dde0a1352d4ece44a413dd4ee731b654f6eb2445fec1d` |
-| GHCR mirror | `ghcr.io/dgcosenza/fnxvm@sha256:576f0b7eb8f3f127cc8dde0a1352d4ece44a413dd4ee731b654f6eb2445fec1d` |
-| GitLab mirror | `registry.gitlab.com/dgcosenza/containers/fnxvm@sha256:576f0b7eb8f3f127cc8dde0a1352d4ece44a413dd4ee731b654f6eb2445fec1d` |
+| Last verified build (UTC) | `2026-12-13` |
+| Published multi-arch digest | `dgcosenza/fnxvm@sha256:1e42e4417813622d63b81a969a8f5b18f5facfaa1278ab62cda484278211cf64` |
+| GHCR mirror | `ghcr.io/dgcosenza/fnxvm@sha256:1e42e4417813622d63b81a969a8f5b18f5facfaa1278ab62cda484278211cf64` |
+| GitLab mirror | `registry.gitlab.com/dgcosenza/containers/fnxvm@sha256:1e42e4417813622d63b81a969a8f5b18f5facfaa1278ab62cda484278211cf64` |
 | Supply chain | Cosign OIDC signed + SPDX & CycloneDX SBOM attestations + SLSA Build L3 provenance |
 | Security gate (Trivy + Grype on SBOM) | **0 fixable findings of any severity** (78 upstream-unfixed) |
 

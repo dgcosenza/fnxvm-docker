@@ -2076,7 +2076,7 @@ validateAdapter() {
       exit 29
     fi
 
-    if uname -a | grep -Eqi 'unraid|truenas'; then
+    if uname -a | grep -Ei 'unraid|truenas' >/dev/null; then
 
       # Check if host exposes the bridge-nf sysctl
       # (only visible if br_netfilter is loaded and /proc/sys is accessible)

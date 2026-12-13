@@ -630,7 +630,7 @@ prepareWebFiles() {
 
   cleanupServers
 
-  cp -r /var/www/* "$QEMU_DIR" || return 1
+  cp -R /var/www/* "$QEMU_DIR" || return 1
 
   return 0
 }

@@ -19,9 +19,8 @@ Maintained by **Daniel G. Cosenza from FNX Labs**.
   - **Base image:** `debian:13.8-slim` pinned at `sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0`
   - **Go builder:** `golang:1.27.5-trixie` pinned at `sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c`
   - `windows`: `Windows 11 (win11x64, build 26100.4349)`
-- Vulnerability gate: **0 fixable findings of any severity** in Trivy and Grype (SBOM scan) (78 upstream-unfixed).
-- Published multi-arch digest (Docker Hub + GHCR + GitLab): `dgcosenza/fnxvm@sha256:1e42e4417813622d63b81a969a8f5b18f5facfaa1278ab62cda484278211cf64` (Cosign OIDC signed + SPDX/CycloneDX SBOM + SLSA L3 provenance).
-
+- CVEs resolved since previous scan: `CVE-2026-125712`.
+- Published multi-arch digest (Docker Hub + GHCR + GitLab): `dgcosenza/fnxvm@sha256:1d943f24455057adf8d11067220ab4ae1d89a513c136ff255cd055eb4bee9740` (Cosign OIDC signed + SPDX/CycloneDX SBOM + SLSA L3 provenance).
 ---
 
 ## [6.06.5] — 2026-12-12

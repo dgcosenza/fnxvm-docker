@@ -201,12 +201,12 @@ Probes nginx's internal Unix socket (`/run/shm/nginx-health.sock` -> `/healthz`)
 | Base OS | `Debian 13.8 (13.8-slim)` |
 | Architectures | `linux/amd64, linux/arm64` |
 | Uncompressed size (per arch) | `amd64: 247.2 MB, arm64: 1117.2 MB` |
-| Last verified build (UTC) | `2026-12-19` |
-| Published multi-arch digest | `dgcosenza/fnxvm@sha256:94a54516416eeca39245e802376f6656a155690645bf88eb0addaceeb7bffa45` |
-| GHCR mirror | `ghcr.io/dgcosenza/fnxvm@sha256:94a54516416eeca39245e802376f6656a155690645bf88eb0addaceeb7bffa45` |
-| GitLab mirror | `registry.gitlab.com/dgcosenza/containers/fnxvm@sha256:94a54516416eeca39245e802376f6656a155690645bf88eb0addaceeb7bffa45` |
+| Last verified build (UTC) | `2026-12-20` |
+| Published multi-arch digest | `dgcosenza/fnxvm@sha256:14a78dd7f2b1c0a037361aba38bb43a22d912441a54ea97ed49e7d5df9188b0f` |
+| GHCR mirror | `ghcr.io/dgcosenza/fnxvm@sha256:14a78dd7f2b1c0a037361aba38bb43a22d912441a54ea97ed49e7d5df9188b0f` |
+| GitLab mirror | `registry.gitlab.com/dgcosenza/containers/fnxvm@sha256:14a78dd7f2b1c0a037361aba38bb43a22d912441a54ea97ed49e7d5df9188b0f` |
 | Supply chain | Cosign OIDC signed + SPDX & CycloneDX SBOM attestations + SLSA Build L3 provenance |
-| Security gate (Trivy + Grype on SBOM) | **0 fixable findings of any severity** (76 upstream-unfixed) |
+| Security gate (Trivy + Grype on SBOM) | **0 fixable findings of any severity** (77 upstream-unfixed) |
 
 **Guest OS versions resolved at last build (resolved dynamically at runtime):**
 
@@ -223,8 +223,8 @@ Probes nginx's internal Unix socket (`/run/shm/nginx-health.sock` -> `/healthz`)
 **Recent upstream tracking:**
 - **dockur/windows:** `6.06` -> `6.06`
 - **qemus/qemu:** `7.50` -> `7.50`
-- **Base image:** `debian:13.8-slim` pinned at `sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747` (refreshed)
-- **Go builder:** `golang:1.27.5-trixie` pinned at `sha256:7431b4b97b9492df0caa432bb1ea7f2c82c7018d2f7a19ae682695d521b74ac2`
+- **Base image:** `debian:13.8-slim` pinned at `sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747`
+- **Go builder:** `golang:1.27.5-trixie` pinned at `sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50`
 - `windows`: `Windows 11 (win11x64, build 26100.4349)`
 <!-- versions:end -->
 

@@ -2,11 +2,24 @@ name: Daily FNXVM image
 
 on:
   schedule:
-    # Daily rebuild at 05:14 UTC
-    - cron: '14 5 * * *'
+    # Daily rebuild at 16:07 UTC
+    - cron: '7 16 * * *'
   push:
     branches:
       - main
+    paths-ignore:
+      - 'README.md'
+      - 'SECURITY.md'
+      - 'RETENTION.md'
+      - 'LICENSE'
+      - 'CHANGELOG.md'
+      - 'docs/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/workflows/gitleaks.yml'
+      - '.github/workflows/public-check.yml'
+      - '.github/workflows/scorecard.yml'
+      - '.github/workflows/static-security.yml'
+      - '.github/workflows/retention.yml'
   pull_request:
     branches:
       - main
@@ -164,6 +177,9 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: |
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Build ${{ matrix.platform }} image
         id: build
@@ -437,6 +453,9 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: |
+            image=mirror.gcr.io/moby/buildkit:buildx-stable-1
 
       - name: Install verified crane
         shell: bash
@@ -489,18 +508,33 @@ jobs:
           HUB_ENABLED: ${{ steps.hub_auth.outputs.enabled }}
         run: |
           set -euo pipefail
+          registry_retry() {
+            local _a _delay
+            for _a in 1 2 3 4; do
+              "$@" && return 0
+              case "$_a" in
+                1) _delay=15 ;;
+                2) _delay=45 ;;
+                3) _delay=90 ;;
+                *) return 1 ;;
+              esac
+              echo "registry op attempt ${_a} failed; retrying in ${_delay}s..." >&2
+              sleep "$_delay"
+            done
+            return 1
+          }
           DIG_AMD64="$(jq -r '.digest' .ci-in/arch-artifacts-amd64/arch-meta-amd64.json)"
           DIG_ARM64="$(jq -r '.digest' .ci-in/arch-artifacts-arm64/arch-meta-arm64.json)"
           test -n "$DIG_AMD64" && test -n "$DIG_ARM64"
 
           SHA_TAG="sha-${GITHUB_SHA::7}"
 
-          docker buildx imagetools create \
+          registry_retry docker buildx imagetools create \
             -t "ghcr.io/${IMAGE_NAME}:${SHA_TAG}" \
             "ghcr.io/${IMAGE_NAME}@${DIG_AMD64}" \
             "ghcr.io/${IMAGE_NAME}@${DIG_ARM64}"
 
-          INDEX_DIGEST="$(crane digest "ghcr.io/${IMAGE_NAME}:${SHA_TAG}")"
+          INDEX_DIGEST="$(registry_retry crane digest "ghcr.io/${IMAGE_NAME}:${SHA_TAG}")"
           echo "GHCR staged multi-arch index digest: ${INDEX_DIGEST}"
 
           # The date-stamped tag must stay immutable: <version>-<YYYYMMDD> is
@@ -546,8 +580,8 @@ jobs:
           fi
 
           if [ "$HUB_ENABLED" = "true" ]; then
-            crane copy "ghcr.io/${IMAGE_NAME}@${INDEX_DIGEST}" "index.docker.io/${IMAGE_NAME}:${SHA_TAG}"
-            HUB_DIGEST="$(crane digest "index.docker.io/${IMAGE_NAME}:${SHA_TAG}")"
+            registry_retry crane copy "ghcr.io/${IMAGE_NAME}@${INDEX_DIGEST}" "index.docker.io/${IMAGE_NAME}:${SHA_TAG}"
+            HUB_DIGEST="$(registry_retry crane digest "index.docker.io/${IMAGE_NAME}:${SHA_TAG}")"
             echo "Docker Hub staged multi-arch index digest: ${HUB_DIGEST}"
             test "${HUB_DIGEST}" = "${INDEX_DIGEST}"
           fi
@@ -572,11 +606,17 @@ jobs:
         run: |
           set -euo pipefail
           cosign_retry() {
-            local _a
-            for _a in 1 2 3; do
+            local _a _delay
+            for _a in 1 2 3 4; do
               "$@" && return 0
-              echo "cosign attempt ${_a} failed; retrying in 5s..." >&2
-              sleep 5
+              case "$_a" in
+                1) _delay=15 ;;
+                2) _delay=45 ;;
+                3) _delay=90 ;;
+                *) return 1 ;;
+              esac
+              echo "cosign attempt ${_a} failed; retrying in ${_delay}s..." >&2
+              sleep "$_delay"
             done
             return 1
           }
@@ -618,12 +658,33 @@ jobs:
           HUB_ENABLED: ${{ steps.hub_auth.outputs.enabled }}
         run: |
           set -euo pipefail
-          cosign_retry() {
-            local _a
-            for _a in 1 2 3; do
+          registry_retry() {
+            local _a _delay
+            for _a in 1 2 3 4; do
               "$@" && return 0
-              echo "cosign attempt ${_a} failed; retrying in 5s..." >&2
-              sleep 5
+              case "$_a" in
+                1) _delay=15 ;;
+                2) _delay=45 ;;
+                3) _delay=90 ;;
+                *) return 1 ;;
+              esac
+              echo "registry op attempt ${_a} failed; retrying in ${_delay}s..." >&2
+              sleep "$_delay"
+            done
+            return 1
+          }
+          cosign_retry() {
+            local _a _delay
+            for _a in 1 2 3 4; do
+              "$@" && return 0
+              case "$_a" in
+                1) _delay=15 ;;
+                2) _delay=45 ;;
+                3) _delay=90 ;;
+                *) return 1 ;;
+              esac
+              echo "cosign attempt ${_a} failed; retrying in ${_delay}s..." >&2
+              sleep "$_delay"
             done
             return 1
           }
@@ -643,15 +704,15 @@ jobs:
 
           IFS=',' read -r -a TAG_LIST <<< "${PROMOTE_TAGS}"
           for tag in "${TAG_LIST[@]}"; do
-            [ -n "$tag" ] && crane tag "ghcr.io/${IMAGE_NAME}@${INDEX_DIGEST}" "${tag}"
+            [ -n "$tag" ] && registry_retry crane tag "ghcr.io/${IMAGE_NAME}@${INDEX_DIGEST}" "${tag}"
           done
-          test "$(crane digest "ghcr.io/${IMAGE_NAME}:latest")" = "${INDEX_DIGEST}"
+          test "$(registry_retry crane digest "ghcr.io/${IMAGE_NAME}:latest")" = "${INDEX_DIGEST}"
 
           if [ "$HUB_ENABLED" = "true" ]; then
             for tag in "${TAG_LIST[@]}"; do
-              [ -n "$tag" ] && crane tag "index.docker.io/${IMAGE_NAME}@${INDEX_DIGEST}" "${tag}"
+              [ -n "$tag" ] && registry_retry crane tag "index.docker.io/${IMAGE_NAME}@${INDEX_DIGEST}" "${tag}"
             done
-            test "$(crane digest "index.docker.io/${IMAGE_NAME}:latest")" = "${INDEX_DIGEST}"
+            test "$(registry_retry crane digest "index.docker.io/${IMAGE_NAME}:latest")" = "${INDEX_DIGEST}"
           fi
           echo "==> Promoted verified tags (${PROMOTE_TAGS}) on GHCR and Docker Hub."
 

@@ -202,9 +202,9 @@ Probes nginx's internal Unix socket (`/run/shm/nginx-health.sock` -> `/healthz`)
 | Architectures | `linux/amd64, linux/arm64` |
 | Uncompressed size (per arch) | `amd64: 247.2 MB, arm64: 1117.2 MB` |
 | Last verified build (UTC) | `2026-12-21` |
-| Published multi-arch digest | `dgcosenza/fnxvm@sha256:0291bec8da307e5b099c515d4b473c537f37cd7129e0a8362d1f5971f3f267c9` |
-| GHCR mirror | `ghcr.io/dgcosenza/fnxvm@sha256:0291bec8da307e5b099c515d4b473c537f37cd7129e0a8362d1f5971f3f267c9` |
-| GitLab mirror | `registry.gitlab.com/dgcosenza/containers/fnxvm@sha256:0291bec8da307e5b099c515d4b473c537f37cd7129e0a8362d1f5971f3f267c9` |
+| Published multi-arch digest | `dgcosenza/fnxvm@sha256:46402a4bb92d0a5e432c9c8eddb7c4b3d6b32f29023bb446d3634a47bc7d58b9` |
+| GHCR mirror | `ghcr.io/dgcosenza/fnxvm@sha256:46402a4bb92d0a5e432c9c8eddb7c4b3d6b32f29023bb446d3634a47bc7d58b9` |
+| GitLab mirror | `registry.gitlab.com/dgcosenza/containers/fnxvm@sha256:46402a4bb92d0a5e432c9c8eddb7c4b3d6b32f29023bb446d3634a47bc7d58b9` |
 | Supply chain | Cosign OIDC signed + SPDX & CycloneDX SBOM attestations + SLSA Build L3 provenance |
 | Security gate (Trivy + Grype on SBOM) | **0 fixable findings of any severity** (77 upstream-unfixed) |
 
@@ -223,7 +223,7 @@ Probes nginx's internal Unix socket (`/run/shm/nginx-health.sock` -> `/healthz`)
 **Recent upstream tracking:**
 - **dockur/windows:** `6.06` -> `6.06`
 - **qemus/qemu:** `7.50` -> `7.50`
-- **Base image:** `debian:13.8-slim` pinned at `sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979` (refreshed)
+- **Base image:** `debian:13.8-slim` pinned at `sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979`
 - **Go builder:** `golang:1.27.5-trixie` pinned at `sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50`
 - `windows`: `Windows 11 (win11x64, build 26100.4349)`
 <!-- versions:end -->

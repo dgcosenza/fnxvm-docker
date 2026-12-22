@@ -36,9 +36,9 @@
   "base_digest": "sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979",
   "debian_version": "13.8",
   "build_date": "2026-12-21",
-  "built_at_utc": "2026-12-21T12:57:40Z",
-  "image_digest": "dgcosenza/fnxvm@sha256:0291bec8da307e5b099c515d4b473c537f37cd7129e0a8362d1f5971f3f267c9",
-  "ghcr_digest": "ghcr.io/dgcosenza/fnxvm@sha256:0291bec8da307e5b099c515d4b473c537f37cd7129e0a8362d1f5971f3f267c9",
+  "built_at_utc": "2026-12-21T21:09:55Z",
+  "image_digest": "dgcosenza/fnxvm@sha256:46402a4bb92d0a5e432c9c8eddb7c4b3d6b32f29023bb446d3634a47bc7d58b9",
+  "ghcr_digest": "ghcr.io/dgcosenza/fnxvm@sha256:46402a4bb92d0a5e432c9c8eddb7c4b3d6b32f29023bb446d3634a47bc7d58b9",
   "fixable_all": 0,
   "fixable_critical_high": 0,
   "unfixed_cves": [

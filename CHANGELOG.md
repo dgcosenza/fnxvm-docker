@@ -16,12 +16,11 @@ Maintained by **Daniel G. Cosenza from FNX Labs**.
 - Upstream tracking:
   - **dockur/windows:** `6.06` -> `6.06`
   - **qemus/qemu:** `7.50` -> `7.50`
-  - **Base image:** `debian:13.8-slim` pinned at `sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979` (refreshed)
+  - **Base image:** `debian:13.8-slim` pinned at `sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979`
   - **Go builder:** `golang:1.27.5-trixie` pinned at `sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50`
   - `windows`: `Windows 11 (win11x64, build 26100.4349)`
 - Vulnerability gate: **0 fixable findings of any severity** in Trivy and Grype (SBOM scan) (77 upstream-unfixed).
-- Published multi-arch digest (Docker Hub + GHCR + GitLab): `dgcosenza/fnxvm@sha256:0291bec8da307e5b099c515d4b473c537f37cd7129e0a8362d1f5971f3f267c9` (Cosign OIDC signed + SPDX/CycloneDX SBOM + SLSA L3 provenance).
-
+- Published multi-arch digest (Docker Hub + GHCR + GitLab): `dgcosenza/fnxvm@sha256:46402a4bb92d0a5e432c9c8eddb7c4b3d6b32f29023bb446d3634a47bc7d58b9` (Cosign OIDC signed + SPDX/CycloneDX SBOM + SLSA L3 provenance).
 ---
 
 ## [6.06.5] — 2026-12-20

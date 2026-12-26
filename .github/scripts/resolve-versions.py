@@ -16,6 +16,30 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.request import Request, urlopen
 
+import time as _retry_time
+import urllib.error as _retry_urlerr
+import urllib.request as _retry_urlreq
+
+def _urlopen_retry(req, timeout=30, attempts=4):
+    delays = (5, 15, 30)
+    last_exc = None
+    for idx in range(attempts):
+        try:
+            return _retry_urlreq.urlopen(req, timeout=timeout)
+        except _retry_urlerr.HTTPError as exc:
+            last_exc = exc
+            if exc.code in (429, 500, 502, 503, 504) and idx + 1 < attempts:
+                _retry_time.sleep(delays[min(idx, len(delays) - 1)])
+                continue
+            raise
+        except (_retry_urlerr.URLError, TimeoutError, OSError) as exc:
+            last_exc = exc
+            if idx + 1 < attempts:
+                _retry_time.sleep(delays[min(idx, len(delays) - 1)])
+                continue
+            raise
+    raise last_exc
+
 DEBIAN_TAG = "13.8-slim"
 GO_TAG = "1.27.5-trixie"
 HELPER_PINS = {
@@ -36,7 +60,7 @@ def fetch_json(url: str, token: str = "") -> dict:
     if token and "api.github.com" in url:
         headers["Authorization"] = f"Bearer {token}"
         headers["X-GitHub-Api-Version"] = "2022-11-28"
-    with urlopen(Request(url, headers=headers), timeout=30) as resp:
+    with _urlopen_retry(Request(url, headers=headers), timeout=30) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 

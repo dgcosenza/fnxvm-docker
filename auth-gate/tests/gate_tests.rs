@@ -533,3 +533,82 @@ async fn csrf_and_ipv6_64_rate_limiting_and_fail_closed_secrets() {
         .unwrap();
     assert_eq!(fail_closed.status(), StatusCode::INTERNAL_SERVER_ERROR);
 }
+
+#[tokio::test]
+async fn logout_cookie_scope_and_trusted_proxy_https_detection() {
+    // Plain HTTP logout clears fnxvm_session without emitting a Secure __Host- cookie
+    let http_fx = setup(false, false);
+    let http_out = http_fx
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/auth/logout")
+                .header("host", "127.0.0.1:8006")
+                .header("origin", "http://127.0.0.1:8006")
+                .header("sec-fetch-site", "same-origin")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(http_out.status(), StatusCode::SEE_OTHER);
+    assert!(extract_cookie(&http_out, PLAIN_COOKIE_NAME).is_some());
+    assert!(extract_cookie(&http_out, SECURE_COOKIE_NAME).is_none());
+
+    // Spoofed X-Forwarded-Proto is ignored when trust_proxy=false
+    let spoofed = http_fx
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/auth/login")
+                .header("host", "vm.example.test")
+                .header("origin", "http://vm.example.test")
+                .header("sec-fetch-site", "same-origin")
+                .header("x-forwarded-proto", "https")
+                .header("accept", "application/json")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::to_string(&json!({
+                        "username": http_fx.user,
+                        "password": http_fx.password,
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(spoofed.status(), StatusCode::OK);
+    assert!(extract_cookie(&spoofed, PLAIN_COOKIE_NAME).is_some());
+    assert!(extract_cookie(&spoofed, SECURE_COOKIE_NAME).is_none());
+
+    // Trusted proxy X-Forwarded-Proto: https enables __Host-fnxvm_session and HTTPS logout clears both
+    let proxy_fx = setup(true, false);
+    let https_out = proxy_fx
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/auth/logout")
+                .header("host", "vm.example.test")
+                .header("origin", "https://vm.example.test")
+                .header("sec-fetch-site", "same-origin")
+                .header("x-forwarded-proto", "https")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(https_out.status(), StatusCode::SEE_OTHER);
+    let (_, plain_age, plain_sec) = extract_cookie(&https_out, PLAIN_COOKIE_NAME).unwrap();
+    let (_, host_age, host_sec) = extract_cookie(&https_out, SECURE_COOKIE_NAME).unwrap();
+    assert_eq!(plain_age, 0);
+    assert!(!plain_sec);
+    assert_eq!(host_age, 0);
+    assert!(host_sec);
+}

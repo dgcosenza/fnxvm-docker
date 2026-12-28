@@ -42,6 +42,7 @@ def _urlopen_retry(req, timeout=30, attempts=4):
 
 DEBIAN_TAG = "13.8-slim"
 GO_TAG = "1.27.5-trixie"
+RUST_TAG = "1.100.1-slim-trixie"
 HELPER_PINS = {
     "qemus/websocketd": "WEBSOCKETD_VERSION",
     "qemus/boot-logo": "BOOT_LOGO_VERSION",
@@ -112,6 +113,12 @@ def main() -> int:
         raise SystemExit(f"ERROR: could not resolve digest for golang:{GO_TAG}")
     go_base = f"golang:{GO_TAG}@{go_digest}"
 
+    rust_hub = fetch_json(f"https://hub.docker.com/v2/repositories/library/rust/tags/{RUST_TAG}")
+    rust_digest = (rust_hub.get("digest") or "").strip()
+    if not rust_digest.startswith("sha256:"):
+        raise SystemExit(f"ERROR: could not resolve digest for rust:{RUST_TAG}")
+    rust_base = f"rust:{RUST_TAG}@{rust_digest}"
+
     helper_releases: dict[str, str] = {}
     for repo in HELPER_PINS:
         try:
@@ -167,6 +174,7 @@ def main() -> int:
         f"- **Base image:** `debian:{DEBIAN_TAG}` pinned at `{base_digest}`"
         + (" (refreshed)" if base_digest != prev_base else ""),
         f"- **Go builder:** `golang:{GO_TAG}` pinned at `{go_digest}`",
+        f"- **Rust builder:** `rust:{RUST_TAG}` pinned at `{rust_digest}`",
         "",
         "## Resolved guest OS versions (build-time snapshot)",
         "",
@@ -202,6 +210,7 @@ def main() -> int:
         "qemu_version": qemu_ver,
         "debian_base": debian_base,
         "go_base": go_base,
+        "rust_base": rust_base,
         "base_digest": base_digest,
         "build_date": now.strftime("%Y%m%d"),
         "build_date_iso": now.strftime("%Y-%m-%d"),

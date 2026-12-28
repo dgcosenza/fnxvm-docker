@@ -1,1 +1,1 @@
-Multi-OS VM-in-a-container via QEMU/KVM with noVNC, VNC, RDP, and dynamic verified OS downloads.
+FNXVM: QEMU/KVM multi-OS VMs on Debian 13 with Argon2id gate, Vulkan (Venus), VFIO, noVNC & RDP

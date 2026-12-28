@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Headless Chromium (Playwright) test for FNXVM noVNC universal clipboard & TLS.
+"""Headless Chromium (Playwright) test for FNXVM Argon2id Gate, noVNC clipboard, and TLS.
 
 Verifies against a live running FNXVM container:
-  1. HTTP Basic Authentication login to vnc.html without uncaught JS/console errors.
+  1. Web authentication:
+       - auth-mode=gate (default): unauthenticated navigation to /vnc.html redirects to
+         /auth/login?next=%2Fvnc.html, interactive Argon2id login with session duration
+         selector succeeds, and lands on /vnc.html with zero JS/console errors.
+       - auth-mode=basic: HTTP Basic Authentication login to /vnc.html succeeds.
   2. VNC authentication via the noVNC credentials dialog.
   3. Clipboard panel UI controls load and negotiate Extended Clipboard (UTF-8).
   4. Bidirectional UTF-8 clipboard round-trip between the browser and a live
@@ -13,7 +17,10 @@ Verifies against a live running FNXVM container:
        - Canvas Ctrl+V shortcut interception -> QEMU -> RFB peer.
   5. "Type (ASCII)" fallback handles non-ASCII characters gracefully without
      throwing uncaught JS exceptions and reports skipped characters in status.
-  6. Optional HTTPS/WSS (--tls-only) verification with WEB_TLS=Y.
+  6. In gate mode: noVNC Sign out button appears, clicking it revokes the session
+     and redirects to /auth/login?logged_out=1, and revisiting /vnc.html redirects
+     back to /auth/login.
+  7. Optional HTTPS/WSS (--tls-only) verification with WEB_TLS=Y.
 
 Maintainer: Daniel G. Cosenza from FNX Labs
 License: MIT
@@ -37,6 +44,7 @@ def run_browser_test(
     vnc_host: str,
     vnc_port: int,
     vnc_password: str,
+    auth_mode: str = "gate",
     tls_only: bool = False,
 ) -> None:
     page_errors: list[str] = []
@@ -44,11 +52,16 @@ def run_browser_test(
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
-        context = browser.new_context(
-            http_credentials={"username": web_user, "password": web_password},
-            permissions=["clipboard-read", "clipboard-write"],
-            ignore_https_errors=web_url.startswith("https://"),
-        )
+        ctx_kwargs: dict = {
+            "permissions": ["clipboard-read", "clipboard-write"],
+            "ignore_https_errors": web_url.startswith("https://"),
+        }
+        if auth_mode == "basic":
+            ctx_kwargs["http_credentials"] = {
+                "username": web_user,
+                "password": web_password,
+            }
+        context = browser.new_context(**ctx_kwargs)
         page = context.new_page()
         page.on("pageerror", lambda err: page_errors.append(str(err)))
         page.on(
@@ -62,6 +75,17 @@ def run_browser_test(
             raise AssertionError(
                 f"Expected HTTP 200 for {target_url}, got {resp.status if resp else None}"
             )
+
+        if auth_mode == "gate":
+            if "/auth/login" not in page.url:
+                raise AssertionError(f"Expected redirect to /auth/login, got {page.url}")
+            page.wait_for_selector("#login-form", timeout=15000)
+            page.fill("#username", web_user)
+            page.fill("#password", web_password)
+            page.select_option("#duration", "7d")
+            page.click("#submit-btn")
+            page.wait_for_url("**/vnc.html**", timeout=20000)
+            print(f"Playwright Argon2id gate login ({page.url}): ok")
 
         is_secure = page.evaluate("() => window.isSecureContext")
         if not is_secure:
@@ -150,10 +174,8 @@ def run_browser_test(
                 print("Playwright 'Paste from Device' (readText) -> QEMU -> RFB peer: ok")
 
                 # 4. Canvas Ctrl+V shortcut interception -> QEMU -> RFB peer
-                # Focus the canvas first so pointerdown does not pre-sync shortcut_msg,
-                # then update the clipboard and verify Ctrl+V triggers sync.
                 shortcut_msg = "from-canvas-ctrl-v-sync"
-                page.click("#noVNC_clipboard_button")  # close panel
+                page.click("#noVNC_clipboard_button")
                 page.wait_for_selector("#noVNC_clipboard:not(.noVNC_open)", timeout=5000)
                 canvas = page.locator("#noVNC_container canvas").first
                 canvas.click()
@@ -182,6 +204,32 @@ def run_browser_test(
             finally:
                 peer.stop()
 
+        if auth_mode == "gate":
+            # Close clipboard panel if open so the control bar Sign out button is unobstructed
+            clip_panel = page.locator("#noVNC_clipboard")
+            if "noVNC_open" in (clip_panel.get_attribute("class") or ""):
+                page.click("#noVNC_clipboard_button")
+                page.wait_for_selector("#noVNC_clipboard:not(.noVNC_open)", timeout=5000)
+            # Verify noVNC Sign out button is visible and revokes session on click
+            page.wait_for_selector("#noVNC_signout_button:not(.noVNC_hidden)", timeout=10000)
+            bar = page.locator("#noVNC_control_bar")
+            if "noVNC_open" not in (bar.get_attribute("class") or ""):
+                page.click("#noVNC_control_bar_handle")
+            page.locator("#noVNC_signout_button").click()
+            page.wait_for_url("**/auth/login?logged_out=1**", timeout=15000)
+            page.wait_for_function(
+                """() => {
+                    const el = document.getElementById('login-alert');
+                    return el && el.textContent.includes('Signed out successfully.');
+                }""",
+                timeout=10000,
+            )
+            # Revisiting /vnc.html must redirect back to /auth/login
+            page.goto(target_url, wait_until="domcontentloaded", timeout=15000)
+            if "/auth/login" not in page.url:
+                raise AssertionError(f"Expected redirect to /auth/login after sign out, got {page.url}")
+            print("Playwright noVNC Sign out + session revocation: ok")
+
         browser.close()
 
     if page_errors or console_errors:
@@ -192,13 +240,14 @@ def run_browser_test(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Playwright noVNC universal clipboard test.")
+    parser = argparse.ArgumentParser(description="Playwright noVNC gate & clipboard test.")
     parser.add_argument("--web-url", required=True)
     parser.add_argument("--web-user", required=True)
     parser.add_argument("--web-password", required=True)
     parser.add_argument("--vnc-host", default="127.0.0.1")
     parser.add_argument("--vnc-port", type=int, required=True)
     parser.add_argument("--vnc-password", required=True)
+    parser.add_argument("--auth-mode", choices=["gate", "basic"], default="gate")
     parser.add_argument("--tls-only", action="store_true")
     args = parser.parse_args()
 
@@ -209,6 +258,7 @@ def main() -> int:
         vnc_host=args.vnc_host,
         vnc_port=args.vnc_port,
         vnc_password=args.vnc_password,
+        auth_mode=args.auth_mode,
         tls_only=args.tls_only,
     )
     return 0

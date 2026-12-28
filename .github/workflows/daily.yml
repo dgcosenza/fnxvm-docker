@@ -117,6 +117,7 @@ jobs:
       qemu_version: ${{ steps.resolve.outputs.qemu_version }}
       debian_base: ${{ steps.resolve.outputs.debian_base }}
       go_base: ${{ steps.resolve.outputs.go_base }}
+      rust_base: ${{ steps.resolve.outputs.rust_base }}
       base_digest: ${{ steps.resolve.outputs.base_digest }}
       build_date: ${{ steps.resolve.outputs.build_date }}
       build_date_iso: ${{ steps.resolve.outputs.build_date_iso }}
@@ -197,6 +198,7 @@ jobs:
           build-args: |
             DEBIAN_BASE=${{ needs.resolve.outputs.debian_base }}
             GO_BASE=${{ needs.resolve.outputs.go_base }}
+            RUST_BASE=${{ needs.resolve.outputs.rust_base }}
             FNXVM_VERSION=${{ needs.resolve.outputs.fnxvm_version }}
             WINDOWS_VERSION=${{ needs.resolve.outputs.windows_version }}
             QEMU_VERSION=${{ needs.resolve.outputs.qemu_version }}
@@ -392,6 +394,7 @@ jobs:
           build-args: |
             DEBIAN_BASE=${{ needs.resolve.outputs.debian_base }}
             GO_BASE=${{ needs.resolve.outputs.go_base }}
+            RUST_BASE=${{ needs.resolve.outputs.rust_base }}
             FNXVM_VERSION=${{ needs.resolve.outputs.fnxvm_version }}
             WINDOWS_VERSION=${{ needs.resolve.outputs.windows_version }}
             QEMU_VERSION=${{ needs.resolve.outputs.qemu_version }}

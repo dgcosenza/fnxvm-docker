@@ -1,4 +1,4 @@
-# FNXVM — Multi-OS Virtual Machines in a Container
+# FNXVM - Multi-OS Virtual Machines in a Container
 
 [![Daily CI](https://github.com/dgcosenza/fnxvm-docker/actions/workflows/daily.yml/badge.svg)](https://github.com/dgcosenza/fnxvm-docker/actions/workflows/daily.yml)
 [![OpenSSF Scorecard Workflow](https://github.com/dgcosenza/fnxvm-docker/actions/workflows/scorecard.yml/badge.svg)](https://github.com/dgcosenza/fnxvm-docker/actions/workflows/scorecard.yml)
@@ -33,7 +33,7 @@
 
 Maintainer: Daniel G. Cosenza from FNX Labs
 
-**FNXVM** is a multi-OS QEMU/KVM virtual machine container on **Debian 13.8 (`debian:13.8-slim`)**. It combines [`qemus/qemu`](https://github.com/qemus/qemu) and [`dockur/windows`](https://github.com/dockur/windows) with an authenticated **noVNC** web viewer (HTTP Basic + bcrypt, optional built-in **HTTPS/WSS** via `WEB_TLS=Y`), password-protected **VNC**, **RDP** (`3389`), universal bidirectional **clipboard** (`qemu-vdagent`, RFB Extended Clipboard, and browser Async Clipboard API), and configurable **GPU acceleration** (`GPU=auto|virtio|virgl|qxl|std`).
+**FNXVM** is a multi-OS QEMU/KVM virtual machine container on **Debian 13.8 (`debian:13.8-slim`)**. It combines [`qemus/qemu`](https://github.com/qemus/qemu) and [`dockur/windows`](https://github.com/dockur/windows) with an authenticated **noVNC** web viewer protected by a built-in **Rust Argon2id Authentication Gate** (`WEB_AUTH=gate`, optional built-in **HTTPS/WSS** via `WEB_TLS=Y`), password-protected **VNC**, **RDP** (`3389`), universal bidirectional **clipboard** (`qemu-vdagent`, RFB Extended Clipboard, and browser Async Clipboard API), **hardware Vulkan acceleration** (`GPU=venus` via VirtIO-GPU Venus), and **optional PCIe GPU passthrough** (`VFIO_PCI`).
 
 **No OS ISOs or proprietary media are ever bundled or redistributed.** When `OS=` is set, FNXVM resolves the latest official release from the vendor at runtime, downloads it, and verifies checksums and signatures before booting (fail-closed).
 
@@ -70,7 +70,7 @@ Built and smoke-tested natively in CI on `linux/amd64` (`qemu-system-x86_64`, OV
 
 ## Quick start
 
-Omit `WEB_PASSWORD`/`WEB_PASSWORD_FILE` on first start to auto-generate strong Web UI and independent VNC passwords (printed **once** in logs; Web UI persists bcrypt hash only).
+Omit `WEB_PASSWORD`/`WEB_PASSWORD_FILE` on first start to auto-generate strong Web UI and independent VNC passwords (printed **once** in logs; Web UI persists the Argon2id PHC hash only).
 
 ```bash
 # Debian Desktop (or OS=ubuntu|freebsd|daemonarchy|haiku|omarchy)
@@ -102,11 +102,12 @@ services:
       DESKTOP: "gnome"
       GPU: "auto"
       CLIPBOARD: "Y"
-      WEB_AUTH: "Y"
+      WEB_AUTH: "gate"
       WEB_USER: "fnxvm"
+      WEB_AUTH_DURATION: "14d"
       WEB_PASSWORD_FILE: "/run/secrets/fnxvm_web_password"
       VNC_PASSWORD_FILE: "/run/secrets/fnxvm_vnc_password"
-      # WEB_TLS: "Y"   # Built-in HTTPS/WSS on 8006 (or use a TLS reverse proxy)
+      # WEB_TLS: "Y"   # Built-in HTTPS/WSS on 8006 (or use a TLS reverse proxy with WEB_AUTH_TRUST_PROXY=Y)
       # RDP: "Y"       # Forward 3389/tcp+udp in user-mode networking for Linux/BSD xrdp
       RAM_SIZE: "4G"
       CPU_CORES: "2"
@@ -129,7 +130,10 @@ volumes:
 
 ## Authentication
 
-- **Web UI (`8006`):** nginx Basic Auth + bcrypt protects `/`, `/vnc.html`, `/websockify`, `/status`, `/audio`. Configure `WEB_USER` (`fnxvm`) + `WEB_PASSWORD_FILE`/`WEB_PASSWORD` (if unset, auto-generates a 24-char secret printed once; bcrypt hash persisted `0600` in `/storage/.fnxvm-web.htpasswd`). `WEB_AUTH=N` disables auth (proxy-only).
+- **Web UI (`8006`) - Built-in Rust Argon2id Gate (default: `WEB_AUTH=gate` / `Y`):** Protects `/`, `/vnc.html`, `/websockify`, `/status`, and `/audio` via nginx `auth_request` over an internal `0600` Unix socket (`/run/shm/auth-gate.sock`).
+  - Uses RFC 9106 **Argon2id** (`m=65536, t=4, p=1`), constant-time verification, bounded Argon2id concurrency semaphore, SQLite rate limiting (exact IPv4 and IPv6 `/64`), CSRF validation (`Sec-Fetch-Site` + `Origin`/`Referer`), signed `HttpOnly; SameSite=Lax` cookies (`__Host-fnxvm_session; Secure` automatically on HTTPS / `WEB_TLS=Y` or with `WEB_AUTH_SECURE_COOKIE=Y`), selectable session duration (`1d` / `7d` / `14d` / `30d`), and instant SQLite revocation via the built-in **Sign out** button in noVNC.
+  - Configure `WEB_USER` (`fnxvm`) + `WEB_PASSWORD_FILE` / `WEB_PASSWORD` / `WEB_PASSWORD_HASH_FILE` / `WEB_PASSWORD_HASH`. If omitted on first start, generates a 24-char CSPRNG secret printed once and persists only its Argon2id hash (`0600`) in `/storage/.fnxvm-auth/secrets.env`.
+  - When exposing port `8006` behind a TLS reverse proxy, set `WEB_AUTH_TRUST_PROXY=Y` and `WEB_AUTH_SECURE_COOKIE=Y` (or enable `WEB_TLS=Y`). Legacy HTTP Basic Auth remains available via `WEB_AUTH=basic`; `WEB_AUTH=N` disables Web UI auth (external proxy only).
 - **VNC (`5900`):** Always `password=on` (RFB type `2`) via QMP `set_password` (`VNC_PASSWORD_FILE`/`VNC_PASSWORD`, or auto-generated 8-char secret in `/storage/.fnxvm-vnc.secret`). **Never expose `5900` publicly** (unencrypted, 8-char cap); use noVNC over TLS.
 
 ## Clipboard
@@ -153,10 +157,12 @@ Bidirectional copy/paste across **noVNC (`8006`)**, **VNC (`5900`)**, and **RDP 
   - FreeBSD/Daemonarchy: `sudo pkg install -y xrdp xorgxrdp && sudo sysrc xrdp_enable=YES xrdp_sesman_enable=YES && sudo service xrdp start && sudo service xrdp-sesman start`
   - Windows manual: `spice-vdagent-x64-0.10.0.msi` ([spice-space.org](https://www.spice-space.org/download/windows/vdagent/vdagent-win-0.10.0/)) or `virtio-win-guest-tools.exe` ([fedorapeople.org](https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/)).
 
-## Video acceleration (`GPU`)
+## Video acceleration (`GPU`) & PCIe GPU passthrough (`VFIO_PCI`)
 
 - `auto` (default): `VGA`/`ramfb` without `/dev/dri`; auto-enables `virgl` on Linux guests when `/dev/dri/renderD*` is accessible.
 - `std` / `virtio` / `qxl` / `virgl`: Software VGA/ramfb; 2D VirtIO; QXL (`SPICE=Y`); or OpenGL `virgl` (`--device /dev/dri` + `--group-add "$(stat -c '%g' /dev/dri/renderD128)"`, optional `RENDERNODE=`; falls back cleanly if absent).
+- **`venus` (alias `vulkan`):** Hardware **Vulkan** paravirtualization via QEMU `virtio-gpu` Venus (`blob=true,venus=true,hostmem=${VRAM_SIZE}`) with automatic `RAM_BACKEND=memfd` zero-copy shared memory and bundled `mesa-vulkan-drivers` (Intel/AMD/ARM; on NVIDIA hosts mount the host Vulkan ICD via NVIDIA Container Toolkit or `VULKAN_ICD=`). Ideal for **Linux guests** running Vulkan, DXVK, vkd3d-proton, Steam/Proton, or emulators; falls back gracefully to `virgl` or software rendering if no host Vulkan ICD or `/dev/dri` node is present. *(For low-latency 60+ fps game streaming, pair with Sunshine/Moonlight inside the guest rather than noVNC.)*
+- **PCIe GPU Passthrough (`VFIO_PCI`):** Dedicate one or more host PCIe devices bound to `vfio-pci` directly to the VM (e.g. `VFIO_PCI=01:00.0,01:00.1` with `--device /dev/vfio/vfio --device /dev/vfio/<group> --ulimit memlock=-1:-1`). Supports automatic `pcie-root-port` multifunction grouping (`VFIO_MULTIFUNCTION=Y`), primary VGA output (`VFIO_PRIMARY=Y`), optional GPU VBIOS ROM (`VFIO_ROMFILE=`), and KVM vendor-ID hiding (`VFIO_HIDE_KVM=Y`) for Windows/NVIDIA guests.
 
 ## Configuration
 
@@ -164,13 +170,18 @@ Bidirectional copy/paste across **noVNC (`8006`)**, **VNC (`5900`)**, and **RDP 
 | --- | --- | --- |
 | `OS` / `DESKTOP` / `VERSION` | `debian` / `gnome` / `11` | Guest OS (`debian`, `ubuntu`, `freebsd`, `daemonarchy`, `haiku`, `omarchy`, `windows`), Debian desktop, Windows edition. |
 | `BOOT` / `RESOLVE_ONLY` | *(empty)* / `N` | Custom ISO/disk URL (when `OS` unset); dry-run OS resolution without QEMU. |
-| `GPU` / `RENDERNODE` | `auto` / *(auto)* | Display mode (`auto`, `virtio`, `virgl`, `qxl`, `std`) and optional DRM render node. |
+| `GPU` / `RENDERNODE` / `VRAM_SIZE` | `auto` / *(auto)* / `4G` | Display mode (`auto`, `virtio`, `virgl`, `venus`/`vulkan`, `qxl`, `std`, `none`), DRM render node, and Venus hostmem budget. |
+| `VULKAN_ICD` / `VULKAN_ALLOW_SW` | *(auto)* / `N` | Explicit Vulkan ICD JSON path for `GPU=venus`; allow software lavapipe ICD only if opted in. |
+| `VFIO_PCI` / `VFIO_PRIMARY` | *(empty)* / `N` | Comma-separated PCI BDFs bound to `vfio-pci` (`01:00.0,01:00.1`) and optional `x-vga=on` primary flag. |
+| `VFIO_ROMFILE` / `VFIO_MULTIFUNCTION` / `VFIO_HIDE_KVM` | *(empty)* / `Y` / `Y` | Optional GPU VBIOS ROM path, multifunction `pcie-root-port` grouping, and KVM hiding (`kvm=off`, `hv_vendor_id`). |
 | `CLIPBOARD` / `WINDOWS_VDAGENT` | `Y` / `Y` | Attach `virtio-serial` + `qemu-vdagent`/`spicevmc`; auto-stage verified `spice-vdagent` MSI on x64/x86 Windows. |
 | `RDP` | `N` (Windows: on) | Forward guest `3389/tcp+udp` in user-mode networking for Linux/BSD `xrdp` (NAT forwards all non-reserved ports). |
 | `WEB_TLS` / `WEB_TLS_SAN` | `N` / `localhost` | Built-in HTTPS/WSS on `WEB_PORT` (`Y` persists self-signed ECDSA cert in `/storage/.fnxvm-tls.{crt,key}`). |
 | `WEB_TLS_CERT` / `WEB_TLS_KEY` | *(empty)* | Mounted PEM cert and key paths when `WEB_TLS=Y`. |
-| `WEB_AUTH` / `WEB_USER` | `Y` / `fnxvm` | HTTP Basic Auth toggle and username on `WEB_PORT`. |
-| `WEB_PASSWORD` / `WEB_PASSWORD_FILE` | *(auto-generated)* | Web UI password or secret file (bcrypt-hashed into `/storage/.fnxvm-web.htpasswd`). |
+| `WEB_AUTH` / `WEB_USER` | `gate` / `fnxvm` | Web UI auth mode (`gate` [Argon2id, default], `basic` [htpasswd], `N` [off]) and username. |
+| `WEB_PASSWORD` / `WEB_PASSWORD_FILE` | *(auto-generated)* | Web UI password or secret file (Argon2id-hashed into `/storage/.fnxvm-auth/secrets.env`). |
+| `WEB_PASSWORD_HASH` / `WEB_PASSWORD_HASH_FILE` | *(empty)* | Pre-computed Argon2id PHC hash (`$argon2id$v=19$...`) for zero-plaintext deployments. |
+| `WEB_AUTH_DURATION` / `WEB_AUTH_TRUST_PROXY` / `WEB_AUTH_SECURE_COOKIE` | `14d` / `N` / `N` | Default session length (`1d`/`7d`/`14d`/`30d`), reverse-proxy header trust, and forced `Secure` `__Host-` cookie. |
 | `VNC_PASSWORD` / `VNC_PASSWORD_FILE` | *(auto, 8 chars)* | Independent VNC RFB password or secret file (max 8 chars, applied via QMP). |
 | `SPICE` / `SPICE_PORT` | `N` / `5901` | Optional QMP-authenticated SPICE server. |
 | `RAM_SIZE` / `CPU_CORES` / `DISK_SIZE` | `4G` / `2` / `64G` | Guest RAM, vCPUs, and disk size (`>=40G` for `daemonarchy`). |
@@ -230,13 +241,14 @@ Probes nginx's internal Unix socket (`/run/shm/nginx-health.sock` -> `/healthz`)
 
 ## Upgrade / migration
 
+- **From `6.06.5` to `6.06.6`:** Replaces default HTTP Basic Auth on port `8006` with the built-in Rust Argon2id Authentication Gate (`WEB_AUTH=gate`, session duration dropdown, SQLite rate limiting, CSRF protection, and instant Sign out in noVNC; set `WEB_AUTH=basic` to keep legacy htpasswd), adds hardware Vulkan paravirtualization (`GPU=venus` / `vulkan` with `mesa-vulkan-drivers` and automatic `RAM_BACKEND=memfd`), and adds optional PCIe GPU passthrough (`VFIO_PCI`).
 - **From `6.06.4` to `6.06.5`:** Drop-in fix pre-resolving HTTP redirects once before multi-connection `aria2c` downloads, adding automatic official Debian CD mirror fallback (verified against canonical `cdimage.debian.org` GPG-signed `SHA256SUMS`), and defaulting `SUPPORT` in `init.sh`.
 - **From `6.06.3` to `6.06.4`:** Complete Debian CD signing keys, cleaned Ubuntu key, and live CI `gpgv`/checksum checks.
 - **From `6.06.2` / earlier:** Universal noVNC clipboard (`WEB_TLS=Y`, `RDP=Y`), default auth (`WEB_AUTH=Y`, `WEB_USER`, `WEB_PASSWORD_FILE`, `VNC_PASSWORD_FILE`), drop-in `/storage`.
 
 ## Security
 
-- **Auth & TLS:** Web UI (`8006`, incl. `/websockify`, `/status`, `/audio`) enforces nginx Basic Auth + bcrypt (`0600` `/storage/.fnxvm-web.htpasswd`) with optional `WEB_TLS=Y` (TLS 1.2/1.3). VNC (`5900`) uses QMP `set_password` with an independent 8-char secret. Never expose `8006`, `5900`, or `3389` publicly without TLS/tunneling.
+- **Auth & TLS:** Web UI (`8006`, incl. `/websockify`, `/status`, `/audio`) enforces the built-in Rust Argon2id Authentication Gate (`0600` `/storage/.fnxvm-auth/secrets.env` + SQLite revocation/rate-limit) with optional `WEB_TLS=Y` (TLS 1.2/1.3) or reverse-proxy `WEB_AUTH_TRUST_PROXY=Y`. VNC (`5900`) uses QMP `set_password` with an independent 8-char secret. Never expose `5900` or `3389` publicly; expose `8006` only over HTTPS/TLS.
 - **0 fixable vulnerabilities (any severity):** Hard-gated by **Trivy** (`UNKNOWN`–`CRITICAL`, `--ignore-unfixed`, exit 1) + **Grype** on Syft SPDX SBOM (`--only-fixed --fail-on negligible`) on `amd64` + `arm64` (unfixed CVEs tracked in `versions.json`).
 - **Supply chain:** Digest-pinned `debian:13.8-slim` + `golang:1.27.4-trixie`, keyless Cosign OIDC (Hub + GHCR), SPDX/CycloneDX SBOMs, SLSA Build L3, Hadolint, Gitleaks, Dive (`>=95%`), OpenSSF Scorecard & Best Practices Passing, Renovate, Dependabot.
 - **Fail-closed runtime verification:** Offline vendor OpenPGP keyrings (`/etc/fnxvm/keys/*.gpg`, live-verified in CI via `gpgv` + tamper tests), SHA-256 for FreeBSD, Daemonarchy (`.iso.xz`), Haiku, and optional Windows `spice-vdagent` MSI; `VERIFY=Y` for Windows. Pinned fingerprints ([`THIRD-PARTY-NOTICES.md`](https://github.com/dgcosenza/fnxvm-docker/blob/main/THIRD-PARTY-NOTICES.md)):
@@ -268,8 +280,8 @@ docker build -t fnxvm:local .
 
 ## Design decisions
 
-- **Debian 13.8 `main` packages only:** Official QEMU, OpenGL/SPICE modules, `libegl-mesa0`, OVMF/AAVMF/SeaBIOS, Passt, swtpm, nginx, `apache2-utils`, and `openssl` keep 0 fixable CVEs without Sid snapshots or third-party `.deb` bundles.
-- **From-source helpers & isolated Python:** `websocketd`, `boot-logo` (`golang:1.27.4-trixie`), and `udfread` build from SHA-256-verified source; `qemu.qmp` runs without `pip` in runtime.
+- **Debian 13.8 `main` packages only:** Official QEMU, OpenGL/SPICE modules, `libegl-mesa0`, `mesa-vulkan-drivers`, OVMF/AAVMF/SeaBIOS, Passt, swtpm, nginx, `apache2-utils`, and `openssl` keep 0 fixable CVEs without Sid snapshots or third-party `.deb` bundles.
+- **From-source helpers & isolated Python:** `fnxvm-auth-gate` (`rust:1.100.1-slim-trixie`), `websocketd`, `boot-logo` (`golang:1.27.5-trixie`), and `udfread` build from verified source; `qemu.qmp` runs without `pip` in runtime.
 - **Universal clipboard without heavy RDP gateways:** Fixes noVNC Extended Clipboard caps, adds browser Async Clipboard API + non-ASCII-safe Type fallback, zero-bloat `WEB_TLS=Y`, and auto-staged verified `spice-vdagent` on Windows. Heavy gateways (Guacamole) are omitted to preserve minimalism and 0 fixable CVEs; use direct `3389` over VPN/SSH or noVNC over HTTPS.
 
 ## License

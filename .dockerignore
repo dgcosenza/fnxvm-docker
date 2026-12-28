@@ -14,3 +14,4 @@ docker-compose.example.yml
 DOCKERHUB_SHORT_DESCRIPTION
 tests/
 .DS_Store
+auth-gate/target/

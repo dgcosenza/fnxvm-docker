@@ -2,15 +2,18 @@
 set -Eeuo pipefail
 
 # FNXVM arm64 display and video acceleration configuration.
-# Supports GPU=auto|virtio|virgl|qxl|std (plus upstream GPU=Y|N and VGA= overrides),
-# VNC authentication (password=on), and optional SPICE transport (SPICE=Y).
+# Supports GPU=auto|virtio|virgl|venus|vulkan|qxl|std (plus upstream GPU=Y|N and VGA= overrides),
+# optional PCIe passthrough (VFIO_PCI), VNC authentication (password=on), and SPICE (SPICE=Y).
 
-: "${GPU:="auto"}"            # GPU mode: auto | virtio | virgl | qxl | std | Y | N
+: "${GPU:="auto"}"            # GPU mode: auto | virtio | virgl | venus | vulkan | qxl | std | Y | N
 : "${VGA:=""}"                # Optional explicit VGA adapter override
 : "${DISPLAY:="web"}"         # Display type: web | vnc | ramfb | disabled | none
 : "${LOSSY:="N"}"             # Lossy VNC compression
 : "${VNC_PORT:="5900"}"       # VNC port
 : "${RENDERNODE:=""}"         # Optional DRM render node (e.g. /dev/dri/renderD128)
+: "${VRAM_SIZE:="4G"}"        # VirtIO GPU Venus hostmem budget (e.g. 256M, 1G, 4G)
+: "${VULKAN_ICD:=""}"         # Optional explicit Vulkan ICD JSON path
+: "${VULKAN_ALLOW_SW:="N"}"   # Allow software lavapipe ICD for Venus (default N)
 : "${SPICE:="N"}"             # Optional SPICE server (authenticated via QMP)
 : "${SPICE_PORT:="5901"}"     # SPICE TCP port when SPICE=Y
 
@@ -21,6 +24,9 @@ LOSSY=$(strip "$LOSSY")
 DISPLAY=$(strip "$DISPLAY")
 VNC_PORT=$(strip "$VNC_PORT")
 RENDERNODE=$(strip "$RENDERNODE")
+VRAM_SIZE=$(strip "$VRAM_SIZE")
+VULKAN_ICD=$(strip "$VULKAN_ICD")
+VULKAN_ALLOW_SW=$(strip "$VULKAN_ALLOW_SW")
 SPICE=$(strip "$SPICE")
 SPICE_PORT=$(strip "$SPICE_PORT")
 WSS_SOCKET="${WSS_SOCKET:-$QEMU_DIR/vnc-ws.sock}"
@@ -29,6 +35,11 @@ QEMU_BIN="${QEMU_BIN:-qemu-system-aarch64}"
 USER_VGA="$VGA"
 FNXVM_VNC_ACTIVE="N"
 FNXVM_SPICE_ACTIVE="N"
+USE_VENUS="N"
+
+if [ -r /run/vfio.sh ]; then
+  . /run/vfio.sh
+fi
 
 qemuHasDevice() {
   local out
@@ -47,13 +58,89 @@ case "${GPU,,}" in
   "" | "auto" )                     GPU_MODE="auto" ;;
   "virtio" | "virtio-gpu" | "virtio-vga" ) GPU_MODE="virtio" ;;
   "virgl" | "gl" | "y" | "yes" | "true" | "1" | "on" ) GPU_MODE="virgl" ;;
+  "venus" | "vulkan" | "vk" )       GPU_MODE="venus" ;;
   "qxl" )                           GPU_MODE="qxl" ;;
   "std" | "vga" )                   GPU_MODE="std" ;;
   "n" | "no" | "none" | "false" | "0" | "off" ) GPU_MODE="off" ;;
   * )
-    error "Invalid GPU value '${GPU}'. Valid values: auto, virtio, virgl, qxl, std."
+    error "Invalid GPU value '${GPU}'. Valid values: auto, virtio, virgl, venus, vulkan, qxl, std, none."
     exit 2 ;;
 esac
+
+normalizeVramSize() {
+  local raw="${1:-4G}"
+  raw="${raw// /}"
+  raw="${raw^^}"
+  raw="${raw//MB/M}"
+  raw="${raw//GB/G}"
+  if ! numfmt --from=iec "$raw" >/dev/null 2>&1; then
+    warn "Invalid VRAM_SIZE '${1}'; defaulting to 4G."
+    printf '4G'
+    return 0
+  fi
+  local bytes
+  bytes="$(numfmt --from=iec "$raw")"
+  if (( bytes < 268435456 )); then
+    warn "VRAM_SIZE '${1}' is below minimum 256M; clamping to 256M."
+    printf '256M'
+    return 0
+  fi
+  printf '%s' "$raw"
+}
+
+detectVulkanVenus() {
+  VENUS_REASON=""
+  if ! detectRenderNode; then
+    VENUS_REASON="$VIRGL_REASON"
+    return 1
+  fi
+
+  local vga_help
+  vga_help="$("$QEMU_BIN" -device virtio-gpu-gl-pci,help 2>&1 || true)"
+  if ! grep -q 'venus=' <<< "$vga_help" || ! grep -q 'blob=' <<< "$vga_help" || ! grep -q 'hostmem=' <<< "$vga_help"; then
+    VENUS_REASON="QEMU virtio-gpu-gl-pci lacks venus/blob/hostmem support"
+    return 1
+  fi
+
+  if [ -n "$VULKAN_ICD" ]; then
+    if [ ! -f "$VULKAN_ICD" ] || [ ! -r "$VULKAN_ICD" ]; then
+      VENUS_REASON="VULKAN_ICD '${VULKAN_ICD}' does not exist or is unreadable"
+      return 1
+    fi
+    export VK_DRIVER_FILES="$VULKAN_ICD"
+    export VK_ICD_FILENAMES="$VULKAN_ICD"
+    return 0
+  fi
+
+  local found_hw_icd="N"
+  local found_sw_icd="N"
+  local icd_dir icd_file base
+  for icd_dir in /etc/vulkan/icd.d /usr/share/vulkan/icd.d; do
+    [ -d "$icd_dir" ] || continue
+    for icd_file in "$icd_dir"/*.json; do
+      [ -r "$icd_file" ] || continue
+      base="$(basename "$icd_file")"
+      case "${base,,}" in
+        *lvp*|*swiftshader*)
+          found_sw_icd="Y" ;;
+        *)
+          found_hw_icd="Y" ;;
+      esac
+    done
+  done
+
+  if [ "$found_hw_icd" = "Y" ]; then
+    return 0
+  fi
+
+  if enabled "$VULKAN_ALLOW_SW" && [ "$found_sw_icd" = "Y" ]; then
+    warn "GPU=venus using software Vulkan ICD (VULKAN_ALLOW_SW=Y); performance will be limited."
+    return 0
+  fi
+
+  VENUS_REASON="no hardware Vulkan ICD JSON found in /etc/vulkan/icd.d or /usr/share/vulkan/icd.d"
+  return 1
+}
 
 SAFE_VGA="${USER_VGA:-ramfb}"
 
@@ -148,6 +235,25 @@ case "$GPU_MODE" in
       warn "GPU=virgl requested, but ${VIRGL_REASON}; falling back to software rendering (virtio-gpu-pci)."
       VGA="virtio"
     fi ;;
+  "venus" )
+    VRAM_SIZE="$(normalizeVramSize "$VRAM_SIZE")"
+    if [ "${FNXVM_MODE:-generic}" = "windows" ] || [[ "${BOOT_MODE,,}" == "windows"* ]]; then
+      warn "GPU=venus requested for a Windows guest: upstream virtio-win lacks a production Venus Vulkan WDDM driver; for Windows 3D gaming use VFIO_PCI GPU passthrough."
+    fi
+    if detectVulkanVenus; then
+      USE_VIRGL="Y"
+      USE_VENUS="Y"
+      RAM_BACKEND="memfd"
+      export RAM_BACKEND
+      VGA="virtio-gpu-gl-pci,blob=true,venus=true,hostmem=${VRAM_SIZE}"
+    elif detectRenderNode; then
+      warn "GPU=venus requested, but ${VENUS_REASON}; falling back to VirGL OpenGL on ${RENDERNODE}."
+      USE_VIRGL="Y"
+      VGA="virtio-gpu-gl-pci"
+    else
+      warn "GPU=venus requested, but ${VENUS_REASON}; falling back to software rendering (virtio-gpu-pci)."
+      VGA="virtio"
+    fi ;;
   "auto" )
     if [ -z "$USER_VGA" ] && \
        [ "${FNXVM_MODE:-generic}" != "windows" ] && \
@@ -215,7 +321,11 @@ if enabled "$SPICE"; then
 fi
 
 if [ "$USE_VIRGL" = "Y" ]; then
-  info "Hardware OpenGL (VirGL) enabled on ${RENDERNODE} using ${VGA_DEVICE}."
+  if [ "$USE_VENUS" = "Y" ]; then
+    info "Hardware Vulkan (Venus + VirGL) enabled on ${RENDERNODE} using ${VGA_DEVICE} (hostmem=${VRAM_SIZE}, RAM_BACKEND=memfd)."
+  else
+    info "Hardware OpenGL (VirGL) enabled on ${RENDERNODE} using ${VGA_DEVICE}."
+  fi
   DISPLAY_OPTS="-display egl-headless,rendernode=${RENDERNODE} ${VGA_ARG}"
   case "${DISPLAY,,}" in
     "vnc" )
@@ -246,6 +356,14 @@ else
 fi
 
 DISPLAY_OPTS+="${SPICE_OPTS}"
-export FNXVM_VNC_ACTIVE FNXVM_SPICE_ACTIVE
+
+if declare -F vfioConfigure >/dev/null 2>&1; then
+  vfioConfigure
+  if [ "${FNXVM_VFIO_ACTIVE:-N}" = "Y" ] && enabled "${VFIO_PRIMARY:-N}" && [ "$GPU_MODE" = "off" ] && [[ "${DISPLAY,,}" == "none" || "${DISPLAY,,}" == "disabled" ]]; then
+    DISPLAY_OPTS="-display none -vga none${SPICE_OPTS}"
+  fi
+fi
+
+export FNXVM_VNC_ACTIVE FNXVM_SPICE_ACTIVE USE_VENUS
 
 return 0

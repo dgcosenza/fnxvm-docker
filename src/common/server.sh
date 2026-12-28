@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-: "${VNC_PORT:="5900"}"    # VNC port
-: "${WEB_PORT:="8006"}"    # Webserver port
-: "${WEB_TLS:="N"}"        # Optional built-in HTTPS/WSS on WEB_PORT (N | Y | selfsigned)
-: "${WEB_TLS_CERT:=""}"    # Optional user-supplied TLS certificate PEM path
-: "${WEB_TLS_KEY:=""}"     # Optional user-supplied TLS private key PEM path
-: "${WEB_TLS_SAN:=""}"     # Optional extra SANs for generated self-signed cert (e.g. DNS:vm.example.test,IP:192.0.2.10)
-: "${WEB_AUTH:="Y"}"       # Require HTTP Basic Auth on WEB_PORT (default Y)
-: "${WEB_USER:="fnxvm"}"   # HTTP Basic Auth username (separate from Windows USERNAME)
+: "${VNC_PORT:="5900"}"              # VNC port
+: "${WEB_PORT:="8006"}"              # Webserver port
+: "${WEB_TLS:="N"}"                  # Optional built-in HTTPS/WSS on WEB_PORT (N | Y | selfsigned)
+: "${WEB_TLS_CERT:=""}"              # Optional user-supplied TLS certificate PEM path
+: "${WEB_TLS_KEY:=""}"               # Optional user-supplied TLS private key PEM path
+: "${WEB_TLS_SAN:=""}"               # Optional extra SANs for generated self-signed cert
+: "${WEB_AUTH:="gate"}"              # Web UI auth: gate (or Y, Argon2id default) | basic | N
+: "${WEB_USER:="fnxvm"}"             # Web UI username (separate from Windows USERNAME)
+: "${WEB_AUTH_DURATION:="14d"}"      # Default gate session duration (1d | 7d | 14d | 30d)
+: "${WEB_AUTH_TRUST_PROXY:="N"}"     # Trust X-Forwarded-* / CF-Connecting-IP behind reverse proxy
+: "${WEB_AUTH_SECURE_COOKIE:="N"}"   # Force Secure __Host-fnxvm_session cookie
+: "${WEB_AUTH_RATE_LIMIT:="10"}"     # Max failed logins per rate window per IPv4 or IPv6 /64
+: "${WEB_AUTH_RATE_WINDOW:="300"}"   # Rate-limit window in seconds
 
 # Sanitize variables
 VNC_PORT=$(strip "$VNC_PORT")
@@ -19,21 +24,34 @@ WEB_TLS_KEY=$(strip "$WEB_TLS_KEY")
 WEB_TLS_SAN=$(strip "$WEB_TLS_SAN")
 WEB_AUTH=$(strip "$WEB_AUTH")
 WEB_USER=$(strip "$WEB_USER")
+WEB_AUTH_DURATION=$(strip "$WEB_AUTH_DURATION")
+WEB_AUTH_TRUST_PROXY=$(strip "$WEB_AUTH_TRUST_PROXY")
+WEB_AUTH_SECURE_COOKIE=$(strip "$WEB_AUTH_SECURE_COOKIE")
+WEB_AUTH_RATE_LIMIT=$(strip "$WEB_AUTH_RATE_LIMIT")
+WEB_AUTH_RATE_WINDOW=$(strip "$WEB_AUTH_RATE_WINDOW")
 [ -z "$WEB_USER" ] && WEB_USER="fnxvm"
 
 # Preserve root storage directory before OS-specific install scripts namespace STORAGE.
 AUTH_STORAGE="${STORAGE:-/storage}"
 HTPASSWD_PERSIST="${AUTH_STORAGE}/.fnxvm-web.htpasswd"
+AUTH_GATE_DIR="${AUTH_STORAGE}/.fnxvm-auth"
+AUTH_GATE_SECRETS="${AUTH_GATE_DIR}/secrets.env"
+AUTH_GATE_DB="${AUTH_GATE_DIR}/state.sqlite"
 VNC_SECRET_PERSIST="${AUTH_STORAGE}/.fnxvm-vnc.secret"
 TLS_CERT_PERSIST="${AUTH_STORAGE}/.fnxvm-tls.crt"
 TLS_KEY_PERSIST="${AUTH_STORAGE}/.fnxvm-tls.key"
 HTPASSWD_RUNTIME="/etc/nginx/.htpasswd"
+AUTH_GUARD_CONF="/etc/nginx/fnxvm-auth-guard.conf"
+AUTH_ROUTES_CONF="/etc/nginx/fnxvm-auth-routes.conf"
 TLS_CERT_RUNTIME="/etc/nginx/fnxvm-tls.crt"
 TLS_KEY_RUNTIME="/etc/nginx/fnxvm-tls.key"
 VNC_PASSWORD_TMP="${QEMU_DIR}/.vnc-password"
 HEALTH_SOCKET="${QEMU_DIR}/nginx-health.sock"
+AUTH_GATE_SOCKET="${QEMU_DIR}/auth-gate.sock"
+AUTH_MODE_FILE="${QEMU_DIR}/web-auth-mode"
 
 WEB_PID="/run/nginx.pid"
+AUTH_GATE_PID="$QEMU_DIR/auth-gate.pid"
 WSD_PID="$QEMU_DIR/websocketd.pid"
 AUX_PID="$QEMU_DIR/audio-websocketd.pid"
 
@@ -41,12 +59,23 @@ export WSS_SOCKET="$QEMU_DIR/vnc-ws.sock"
 AUX_SOCKET="$QEMU_DIR/audio-ws.sock"
 WSD_SOCKET="$QEMU_DIR/status-ws.sock"
 
+AUTH_GATE_LOG="/var/log/auth-gate.log"
 WSD_LOG="/var/log/websocketd.log"
 AUX_LOG="/var/log/audio-socket.log"
 
 WSD_COMMAND="$QEMU_DIR/status.cmd"
 
 GENERATED_SECRET=""
+WEB_AUTH_MODE="gate"
+
+case "${WEB_AUTH,,}" in
+  ""|y|yes|true|1|on|enable|enabled|gate|argon2) WEB_AUTH_MODE="gate" ;;
+  basic|htpasswd) WEB_AUTH_MODE="basic" ;;
+  n|no|none|false|0|off|disable|disabled) WEB_AUTH_MODE="off" ;;
+  *)
+    error "Invalid WEB_AUTH value '${WEB_AUTH}'. Valid values: gate (or Y), basic, N."
+    exit 2 ;;
+esac
 
 generateRandomSecret() {
 
@@ -84,18 +113,23 @@ readSecretFile() {
   printf '%s' "$value"
 }
 
-writeHtpasswdAtomic() {
+writeFileAtomicMode() {
 
   local dest="$1"
   local content="$2"
+  local mode="${3:-0600}"
   local tmp="${dest}.tmp.$$"
 
   (
     umask 077
     printf '%s\n' "$content" > "$tmp"
-    chmod 0600 "$tmp"
+    chmod "$mode" "$tmp"
     mv -f -- "$tmp" "$dest"
   )
+}
+
+writeHtpasswdAtomic() {
+  writeFileAtomicMode "$1" "$2" "0600"
 }
 
 tlsEnabled() {
@@ -125,8 +159,6 @@ configureNginx() {
   mkdir -p /etc/nginx/sites-enabled || return 1
   rm -f /etc/nginx/sites-enabled/default || return 1
 
-  # TODO: Use setfacl to grant www-data access to the Unix sockets
-  # and restore unprivileged nginx workers.
   if ! sed -i \
     -e 's/^user .*/user root;/' \
     -e 's/^worker_processes.*/worker_processes 1;/' \
@@ -159,8 +191,6 @@ configureIpv6Listen() {
 
   if [ -f /proc/net/if_inet6 ] && [[ "$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6 2>/dev/null)" != "1" ]]; then
 
-    # Use one dual-stack socket when IPv6 is available; ipv6only=off keeps IPv4
-    # clients working on the same configured WEB_PORT.
     if ! sed -i \
       "s/listen $WEB_PORT default_server;/listen [::]:$WEB_PORT default_server ipv6only=off;/g" \
       /etc/nginx/sites-enabled/web.conf; then
@@ -277,33 +307,230 @@ configureWebTls() {
   return 0
 }
 
-configureAuthentication() {
+writeAuthNginxIncludes() {
 
-  if [ -n "${PROTECT:-}" ] || [ -n "${PASS:-}" ]; then
-    warn "Legacy PROTECT/PASS environment variables are deprecated; use WEB_AUTH, WEB_USER, WEB_PASSWORD, or WEB_PASSWORD_FILE."
-  fi
+  local mode="$1"
 
-  if disabled "$WEB_AUTH"; then
-    {
-      echo "======================================================================"
-      echo "WARNING: WEB_AUTH=N — Web UI HTTP Basic Authentication is DISABLED!"
-      echo "Port ${WEB_PORT} (including /websockify) is accessible WITHOUT credentials."
-      echo "Do NOT expose port ${WEB_PORT} to untrusted networks without an"
-      echo "external authenticating reverse proxy."
-      echo "======================================================================"
-    } >&2
+  if [ "$mode" = "gate" ]; then
+    writeFileAtomicMode "$AUTH_GUARD_CONF" \
+      $'auth_request /_fnxvm_auth/verify;\nerror_page 401 = @fnxvm_auth_unauth;' \
+      "0644" || return 1
 
-    if ! sed -i 's/auth_basic "FNXVM";/auth_basic off;/g' /etc/nginx/sites-enabled/web.conf; then
-      error "Failed to disable web authentication!"
-      return 1
-    fi
+    local routes
+    routes="$(cat <<'NGINX_EOF'
+location = /_fnxvm_auth/verify {
+    internal;
+    proxy_pass http://unix:/run/shm/auth-gate.sock;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header Host $http_host;
+    proxy_set_header X-FNXVM-TLS $https;
+    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+    proxy_set_header X-Forwarded-Host $http_x_forwarded_host;
+    proxy_set_header X-Forwarded-For $http_x_forwarded_for;
+    proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Original-URI $request_uri;
+    proxy_set_header X-Original-Method $request_method;
+}
+
+location @fnxvm_auth_unauth {
+    auth_request off;
+    rewrite ^ /_fnxvm_auth/unauth? break;
+    proxy_pass http://unix:/run/shm/auth-gate.sock;
+    proxy_method GET;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header Host $http_host;
+    proxy_set_header X-FNXVM-TLS $https;
+    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+    proxy_set_header X-Forwarded-Host $http_x_forwarded_host;
+    proxy_set_header X-Original-Method $request_method;
+    proxy_set_header X-Original-URI $request_uri;
+    proxy_set_header Accept $http_accept;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header X-Requested-With $http_x_requested_with;
+    proxy_set_header X-Real-IP $remote_addr;
+}
+
+location = /auth/login {
+    auth_request off;
+    client_max_body_size 16k;
+    proxy_pass http://unix:/run/shm/auth-gate.sock;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $http_host;
+    proxy_set_header X-FNXVM-TLS $https;
+    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+    proxy_set_header X-Forwarded-Host $http_x_forwarded_host;
+    proxy_set_header X-Forwarded-For $http_x_forwarded_for;
+    proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control "no-store, no-cache, must-revalidate, private" always;
+}
+
+location = /auth/logout {
+    auth_request off;
+    client_max_body_size 4k;
+    proxy_pass http://unix:/run/shm/auth-gate.sock;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $http_host;
+    proxy_set_header X-FNXVM-TLS $https;
+    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+    proxy_set_header X-Forwarded-Host $http_x_forwarded_host;
+    proxy_set_header X-Forwarded-For $http_x_forwarded_for;
+    proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control "no-store, no-cache, must-revalidate, private" always;
+}
+
+location = /auth/session {
+    auth_request off;
+    proxy_pass http://unix:/run/shm/auth-gate.sock;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header Host $http_host;
+    proxy_set_header X-FNXVM-TLS $https;
+    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+    proxy_set_header X-Forwarded-Host $http_x_forwarded_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control "no-store, no-cache, must-revalidate, private" always;
+}
+
+location ^~ /auth/assets/ {
+    auth_request off;
+    proxy_pass http://unix:/run/shm/auth-gate.sock;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control "public, max-age=86400" always;
+}
+NGINX_EOF
+)"
+    writeFileAtomicMode "$AUTH_ROUTES_CONF" "$routes" "0644" || return 1
     return 0
   fi
 
-  if [[ "$WEB_USER" == *:* || "$WEB_USER" == *$'\n'* ]]; then
-    error "WEB_USER must not contain colons or newlines."
-    exit 2
+  if [ "$mode" = "basic" ]; then
+    writeFileAtomicMode "$AUTH_GUARD_CONF" \
+      $'auth_basic "FNXVM";\nauth_basic_user_file /etc/nginx/.htpasswd;' \
+      "0644" || return 1
+  else
+    writeFileAtomicMode "$AUTH_GUARD_CONF" 'auth_basic off;' "0644" || return 1
   fi
+
+  local fallback_routes
+  fallback_routes="$(cat <<'NGINX_EOF'
+location = /auth/session {
+    auth_basic off;
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+    return 200 '{"authenticated":false}';
+}
+
+location = /auth/assets/signout.js {
+    auth_basic off;
+    default_type application/javascript;
+    return 200 '/* auth gate inactive */';
+}
+NGINX_EOF
+)"
+  writeFileAtomicMode "$AUTH_ROUTES_CONF" "$fallback_routes" "0644" || return 1
+  return 0
+}
+
+configureGateCredentials() {
+
+  makeDir "$AUTH_GATE_DIR" || return 1
+  chmod 0700 "$AUTH_GATE_DIR" || true
+
+  local existing_secret=""
+  if [ -s "$AUTH_GATE_SECRETS" ]; then
+    existing_secret="$(awk -F= '/^AUTH_SESSION_SECRET=/{print $2; exit}' "$AUTH_GATE_SECRETS" | tr -d "\"'\r\n ")"
+  fi
+  if [ "${#existing_secret}" -lt 32 ]; then
+    existing_secret="$(fnxvm-auth-gate --generate-secret)"
+  fi
+
+  local explicit_hash=""
+  if [ -n "${WEB_PASSWORD_HASH_FILE:-}" ]; then
+    explicit_hash="$(readSecretFile "WEB_PASSWORD_HASH_FILE" "$WEB_PASSWORD_HASH_FILE")"
+  elif [ -n "${WEB_PASSWORD_HASH:-}" ]; then
+    explicit_hash="$WEB_PASSWORD_HASH"
+  fi
+
+  if [ -n "$explicit_hash" ]; then
+    if [[ "$explicit_hash" != \$argon2id\$* ]]; then
+      error "WEB_PASSWORD_HASH must be a valid Argon2id PHC string (\$argon2id\$v=19\$...)."
+      exit 2
+    fi
+    local payload
+    payload="$(printf "AUTH_USER=%s\nAUTH_PASSWORD_HASH='%s'\nAUTH_SESSION_SECRET=%s" "$WEB_USER" "$explicit_hash" "$existing_secret")"
+    writeFileAtomicMode "$AUTH_GATE_SECRETS" "$payload" "0600" || return 1
+    setOwner "$AUTH_GATE_SECRETS" || true
+    info "Web UI authentication enabled (Argon2id Gate) for user '${WEB_USER}' using provided PHC hash."
+    return 0
+  fi
+
+  local explicit_pw=""
+  if [ -n "${WEB_PASSWORD_FILE:-}" ]; then
+    explicit_pw="$(readSecretFile "WEB_PASSWORD_FILE" "$WEB_PASSWORD_FILE")"
+  elif [ -n "${WEB_PASSWORD:-}" ]; then
+    explicit_pw="$WEB_PASSWORD"
+  fi
+
+  if [ -n "$explicit_pw" ]; then
+    local pw_hash
+    if ! pw_hash="$(printf '%s' "$explicit_pw" | fnxvm-auth-gate --hash-password)"; then
+      error "Failed to compute Argon2id hash for WEB_PASSWORD!"
+      return 1
+    fi
+    local payload
+    payload="$(printf "AUTH_USER=%s\nAUTH_PASSWORD_HASH='%s'\nAUTH_SESSION_SECRET=%s" "$WEB_USER" "$pw_hash" "$existing_secret")"
+    writeFileAtomicMode "$AUTH_GATE_SECRETS" "$payload" "0600" || return 1
+    setOwner "$AUTH_GATE_SECRETS" || true
+    info "Web UI authentication enabled (Argon2id Gate) for user '${WEB_USER}'."
+    return 0
+  fi
+
+  # Reuse persisted Argon2id credentials if valid.
+  if [ -s "$AUTH_GATE_SECRETS" ] && grep -Eq "^AUTH_PASSWORD_HASH='?\\\$argon2id\\\$" "$AUTH_GATE_SECRETS"; then
+    chmod 0600 "$AUTH_GATE_SECRETS" || true
+    local persisted_user
+    persisted_user="$(awk -F= '/^AUTH_USER=/{print $2; exit}' "$AUTH_GATE_SECRETS" | tr -d "\"'\r\n ")"
+    info "Web UI authentication enabled (Argon2id Gate) using persisted Argon2id hash for user '${persisted_user}' (${AUTH_GATE_SECRETS})."
+    info "To rotate credentials, remove ${AUTH_GATE_SECRETS} and restart, or set WEB_PASSWORD_FILE / WEB_PASSWORD / WEB_PASSWORD_HASH."
+    return 0
+  fi
+
+  # First start with no explicit password: generate strong random password,
+  # persist ONLY its Argon2id hash under /storage/.fnxvm-auth, and print plaintext once.
+  GENERATED_SECRET="$(generateRandomSecret 24)"
+  local pw_hash
+  if ! pw_hash="$(printf '%s' "$GENERATED_SECRET" | fnxvm-auth-gate --hash-password)"; then
+    error "Failed to compute Argon2id hash for first-start password!"
+    return 1
+  fi
+  local payload
+  payload="$(printf "AUTH_USER=%s\nAUTH_PASSWORD_HASH='%s'\nAUTH_SESSION_SECRET=%s" "$WEB_USER" "$pw_hash" "$existing_secret")"
+  writeFileAtomicMode "$AUTH_GATE_SECRETS" "$payload" "0600" || return 1
+  setOwner "$AUTH_GATE_SECRETS" || true
+  return 0
+}
+
+configureBasicCredentials() {
 
   local explicit_pw=""
   if [ -n "${WEB_PASSWORD_FILE:-}" ]; then
@@ -318,29 +545,19 @@ configureAuthentication() {
       error "Failed to generate bcrypt htpasswd entry!"
       return 1
     fi
-    writeHtpasswdAtomic "$HTPASSWD_RUNTIME" "$entry" || {
-      error "Failed to write ${HTPASSWD_RUNTIME}!"
-      return 1
-    }
-    writeHtpasswdAtomic "$HTPASSWD_PERSIST" "$entry" || {
-      error "Failed to persist bcrypt hash to ${HTPASSWD_PERSIST}!"
-      return 1
-    }
+    writeHtpasswdAtomic "$HTPASSWD_RUNTIME" "$entry" || return 1
+    writeHtpasswdAtomic "$HTPASSWD_PERSIST" "$entry" || return 1
     setOwner "$HTPASSWD_PERSIST" || true
     info "Web UI authentication enabled (HTTP Basic + bcrypt) for user '${WEB_USER}'."
     return 0
   fi
 
-  # No explicit WEB_PASSWORD / WEB_PASSWORD_FILE: reuse persisted bcrypt hash if present.
   if [ -s "$HTPASSWD_PERSIST" ] && grep -Eq '^[^:]+:\$2[aby]\$[0-9]{2}\$' "$HTPASSWD_PERSIST"; then
     (
       umask 077
       cp -f -- "$HTPASSWD_PERSIST" "$HTPASSWD_RUNTIME"
       chmod 0600 "$HTPASSWD_RUNTIME"
-    ) || {
-      error "Failed to load persisted web credentials from ${HTPASSWD_PERSIST}!"
-      return 1
-    }
+    ) || return 1
     local persisted_user
     persisted_user="$(cut -d: -f1 "$HTPASSWD_PERSIST" | head -n 1)"
     info "Web UI authentication enabled using persisted bcrypt hash for user '${persisted_user}' (${HTPASSWD_PERSIST})."
@@ -348,26 +565,53 @@ configureAuthentication() {
     return 0
   fi
 
-  # First start with no explicit password: generate a strong random password,
-  # persist ONLY its bcrypt hash under /storage, and print plaintext once.
   GENERATED_SECRET="$(generateRandomSecret 24)"
-
   local entry
   if ! entry="$(printf '%s' "$GENERATED_SECRET" | htpasswd -niB -C 10 "$WEB_USER" 2>/dev/null)"; then
     error "Failed to generate bcrypt htpasswd entry for first-start password!"
     return 1
   fi
-
-  writeHtpasswdAtomic "$HTPASSWD_RUNTIME" "$entry" || {
-    error "Failed to write ${HTPASSWD_RUNTIME}!"
-    return 1
-  }
-  writeHtpasswdAtomic "$HTPASSWD_PERSIST" "$entry" || {
-    error "Failed to persist bcrypt hash to ${HTPASSWD_PERSIST}!"
-    return 1
-  }
+  writeHtpasswdAtomic "$HTPASSWD_RUNTIME" "$entry" || return 1
+  writeHtpasswdAtomic "$HTPASSWD_PERSIST" "$entry" || return 1
   setOwner "$HTPASSWD_PERSIST" || true
+  return 0
+}
 
+configureAuthentication() {
+
+  if [ -n "${PROTECT:-}" ] || [ -n "${PASS:-}" ]; then
+    warn "Legacy PROTECT/PASS environment variables are deprecated; use WEB_AUTH, WEB_USER, WEB_PASSWORD, or WEB_PASSWORD_FILE."
+  fi
+
+  printf '%s\n' "$WEB_AUTH_MODE" > "$AUTH_MODE_FILE"
+
+  if [ "$WEB_AUTH_MODE" = "off" ]; then
+    {
+      echo "======================================================================"
+      echo "WARNING: WEB_AUTH=N - Web UI authentication is DISABLED!"
+      echo "Port ${WEB_PORT} (including /websockify) is accessible WITHOUT credentials."
+      echo "Do NOT expose port ${WEB_PORT} to untrusted networks without an"
+      echo "external authenticating reverse proxy."
+      echo "======================================================================"
+    } >&2
+
+    writeAuthNginxIncludes "off" || return 1
+    return 0
+  fi
+
+  if [[ "$WEB_USER" == *:* || "$WEB_USER" == *$'\n'* || "$WEB_USER" == *"'"* ]]; then
+    error "WEB_USER must not contain colons, quotes, or newlines."
+    exit 2
+  fi
+
+  if [ "$WEB_AUTH_MODE" = "basic" ]; then
+    configureBasicCredentials || return 1
+    writeAuthNginxIncludes "basic" || return 1
+    return 0
+  fi
+
+  configureGateCredentials || return 1
+  writeAuthNginxIncludes "gate" || return 1
   return 0
 }
 
@@ -383,13 +627,9 @@ configureVncPassword() {
     vnc_pw="$VNC_PASSWORD"
     vnc_source="explicit"
   elif [ -s "$VNC_SECRET_PERSIST" ]; then
-    # Independent VNC secret generated on an earlier start (mode 0600).
     vnc_pw="$(head -c 64 "$VNC_SECRET_PERSIST" | tr -d '\r\n')"
     vnc_source="persisted"
   else
-    # Independent random VNC secret: never derived from the Web UI password,
-    # because RFB authentication is weak and must not expose web credentials.
-    # QEMU needs the plaintext for set_password, so it is persisted mode 0600.
     vnc_pw="$(generateRandomSecret 8)"
     vnc_source="generated"
     writeHtpasswdAtomic "$VNC_SECRET_PERSIST" "$vnc_pw" || {
@@ -404,8 +644,6 @@ configureVncPassword() {
     vnc_pw="${vnc_pw:0:8}"
   fi
 
-  # Store ephemeral VNC password on tmpfs (mode 0600); /run/set-vnc-password.py
-  # reads it, unlinks it immediately, and applies it to QEMU via QMP set_password.
   writeHtpasswdAtomic "$VNC_PASSWORD_TMP" "$vnc_pw" || {
     error "Failed to stage ephemeral VNC password!"
     return 1
@@ -415,8 +653,12 @@ configureVncPassword() {
   if [ -n "$GENERATED_SECRET" ]; then
     echo
     echo "======================================================================"
-    echo "FNXVM first-start credentials (printed ONCE — save now!):"
-    echo "  Web UI (port ${WEB_PORT}, HTTP Basic Auth):"
+    echo "FNXVM first-start credentials (printed ONCE - save now!):"
+    if [ "$WEB_AUTH_MODE" = "gate" ]; then
+      echo "  Web UI (port ${WEB_PORT}, Argon2id Authentication Gate):"
+    else
+      echo "  Web UI (port ${WEB_PORT}, HTTP Basic Auth):"
+    fi
     echo "    Username: ${WEB_USER}"
     echo "    Password: ${GENERATED_SECRET}"
     if [ "$vnc_source" = "generated" ]; then
@@ -425,7 +667,11 @@ configureVncPassword() {
     else
       echo "  VNC (port ${VNC_PORT}): using configured VNC_PASSWORD / VNC_PASSWORD_FILE."
     fi
-    echo "  Only the Web UI bcrypt hash is persisted in ${HTPASSWD_PERSIST}."
+    if [ "$WEB_AUTH_MODE" = "gate" ]; then
+      echo "  Only the Web UI Argon2id hash is persisted in ${AUTH_GATE_SECRETS}."
+    else
+      echo "  Only the Web UI bcrypt hash is persisted in ${HTPASSWD_PERSIST}."
+    fi
     echo "  The VNC secret is persisted mode 0600 in ${VNC_SECRET_PERSIST}."
     echo "  To rotate: delete these files and restart, or set"
     echo "  WEB_PASSWORD_FILE / WEB_PASSWORD (and VNC_PASSWORD_FILE / VNC_PASSWORD)."
@@ -444,16 +690,63 @@ configureVncPassword() {
     esac
   fi
 
-  # Clear plaintext secrets from shell environment immediately.
   GENERATED_SECRET=""
   vnc_pw=""
 
   return 0
 }
 
+startAuthGate() {
+
+  [ "$WEB_AUTH_MODE" = "gate" ] || return 0
+
+  FNXVM_AUTH_SOCKET="$AUTH_GATE_SOCKET" \
+  FNXVM_AUTH_SECRETS="$AUTH_GATE_SECRETS" \
+  FNXVM_AUTH_DB="$AUTH_GATE_DB" \
+  WEB_AUTH_DURATION="$WEB_AUTH_DURATION" \
+  WEB_AUTH_TRUST_PROXY="$WEB_AUTH_TRUST_PROXY" \
+  WEB_AUTH_SECURE_COOKIE="$WEB_AUTH_SECURE_COOKIE" \
+  WEB_AUTH_RATE_LIMIT="$WEB_AUTH_RATE_LIMIT" \
+  WEB_AUTH_RATE_WINDOW="$WEB_AUTH_RATE_WINDOW" \
+  WEB_TLS="$WEB_TLS" \
+  /usr/local/bin/fnxvm-auth-gate >"$AUTH_GATE_LOG" 2>&1 &
+
+  local pid=$!
+
+  if ! echo "$pid" > "$AUTH_GATE_PID"; then
+    kill "$pid" 2>/dev/null || :
+    rm -f -- "$AUTH_GATE_PID"
+    return 1
+  fi
+
+  local i
+  for (( i = 1; i <= 50; i++ )); do
+    if ! isAlive "$pid"; then
+      rm -f -- "$AUTH_GATE_PID" "$AUTH_GATE_SOCKET"
+      [ -s "$AUTH_GATE_LOG" ] && cat "$AUTH_GATE_LOG" >&2
+      error "Failed to start fnxvm-auth-gate!"
+      return 1
+    fi
+    if [ -S "$AUTH_GATE_SOCKET" ]; then
+      local db_file
+      for db_file in "$AUTH_GATE_DB" "${AUTH_GATE_DB}-wal" "${AUTH_GATE_DB}-shm"; do
+        [ -f "$db_file" ] && setOwner "$db_file" || true
+      done
+      return 0
+    fi
+    sleep 0.1
+  done
+
+  pKill "$pid" 2
+  isAlive "$pid" && kill -9 -- "$pid" 2>/dev/null || :
+  rm -f -- "$AUTH_GATE_PID" "$AUTH_GATE_SOCKET"
+  [ -s "$AUTH_GATE_LOG" ] && cat "$AUTH_GATE_LOG" >&2
+  error "fnxvm-auth-gate did not create its socket!"
+  return 1
+}
+
 startWebServer() {
 
-  # Start webserver
   nginx -e stderr || return 1
 
   return 0
@@ -479,7 +772,6 @@ stopWebServer() {
 
 startWebsocketServer() {
 
-  # Start websocket server
   websocketd \
     --unixsocket="$WSD_SOCKET" \
     /run/socket.sh \
@@ -542,7 +834,6 @@ stopWebsocketServer() {
 
 startAudioServer() {
 
-  # Start audio websocket server
   websocketd \
     --unixsocket="$AUX_SOCKET" \
     --binary=true \
@@ -607,17 +898,17 @@ stopAudioServer() {
 cleanupServers() {
 
   rm -f -- \
-    "$WSD_PID" "$AUX_PID" "$WEB_PID" \
+    "$WSD_PID" "$AUX_PID" "$WEB_PID" "$AUTH_GATE_PID" \
     "$WSD_SOCKET" "$WSD_COMMAND" "$AUX_SOCKET" \
-    "$HEALTH_SOCKET" "$VNC_PASSWORD_TMP" \
-    "$WSD_LOG" "$AUX_LOG" || :
+    "$HEALTH_SOCKET" "$AUTH_GATE_SOCKET" "$VNC_PASSWORD_TMP" \
+    "$AUTH_MODE_FILE" "$WSD_LOG" "$AUX_LOG" "$AUTH_GATE_LOG" || :
 
   return 0
 }
 
 stopAllServers() {
 
-  local pids=( "${WEB_PID:-}" "${WSD_PID:-}" "${AUX_PID:-}")
+  local pids=( "${WEB_PID:-}" "${AUTH_GATE_PID:-}" "${WSD_PID:-}" "${AUX_PID:-}")
 
   mKill "${pids[@]}"
 
@@ -648,7 +939,7 @@ validateVncPort() {
 validateVncPort
 prepareWebFiles
 
-html "Starting $APP for $ENGINE..."
+html "Starting $APP for $ENGINE"
 
 if disabled "${WEB:-}"; then
   configureVncPassword || return 1
@@ -658,7 +949,7 @@ fi
 configureWebServer
 configureVncPassword || return 1
 
-if ! startWebServer || ! startWebsocketServer; then
+if ! startAuthGate || ! startWebServer || ! startWebsocketServer; then
   stopAllServers || return $?
   return 1
 fi

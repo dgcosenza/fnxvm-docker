@@ -5,7 +5,7 @@
 set -Eeuo pipefail
 
 VALID_OS_LIST="windows, haiku, freebsd, daemonarchy, debian, ubuntu, omarchy"
-VALID_GPU_LIST="auto, virtio, virgl, qxl, std"
+VALID_GPU_LIST="auto, virtio, virgl, venus, vulkan, qxl, std, none"
 
 fnxvm_enabled() {
   case "${1,,}" in
@@ -75,9 +75,33 @@ fi
 
 # Validate GPU early (fail fast on unknown values; accept upstream Y/N aliases too).
 case "${GPU,,}" in
-  ""|auto|virtio|virtio-gpu|virtio-vga|virgl|gl|qxl|std|vga|y|yes|true|1|on|n|no|none|false|0|off) ;;
+  ""|auto|virtio|virtio-gpu|virtio-vga|virgl|gl|venus|vulkan|vk|qxl|std|vga|y|yes|true|1|on|n|no|none|false|0|off) ;;
   *)
     echo "ERROR: Invalid GPU '${GPU}'. Valid GPU values: ${VALID_GPU_LIST}." >&2
+    exit 2
+    ;;
+esac
+
+# Validate VFIO_PCI early if set (strict PCI BDF format prevents argument injection).
+VFIO_PCI_RAW="$(fnxvm_strip "${VFIO_PCI:-}")"
+if [ -n "$VFIO_PCI_RAW" ]; then
+  IFS=',' read -r -a _vfio_items <<< "$VFIO_PCI_RAW"
+  for _vfio_item in "${_vfio_items[@]}"; do
+    _vfio_item="$(fnxvm_strip "$_vfio_item")"
+    [ -n "$_vfio_item" ] || continue
+    if [[ ! "${_vfio_item,,}" =~ ^([0-9a-f]{4}:)?[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$ ]]; then
+      echo "ERROR: Invalid VFIO_PCI address '${_vfio_item}'. Expected PCI BDF format '01:00.0' or '0000:01:00.0'." >&2
+      exit 2
+    fi
+  done
+fi
+
+# Validate WEB_AUTH early (fail fast on typos).
+WEB_AUTH_RAW="$(fnxvm_strip "${WEB_AUTH:-Y}")"
+case "${WEB_AUTH_RAW,,}" in
+  ""|y|yes|true|1|on|enable|enabled|gate|argon2|basic|htpasswd|n|no|none|false|0|off|disable|disabled) ;;
+  *)
+    echo "ERROR: Invalid WEB_AUTH '${WEB_AUTH_RAW}'. Valid values: gate (or Y), basic, N." >&2
     exit 2
     ;;
 esac

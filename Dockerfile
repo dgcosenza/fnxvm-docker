@@ -1,13 +1,15 @@
 # syntax=docker/dockerfile:1.7
-# FNXVM — Multi-OS VM-in-a-container via QEMU/KVM with noVNC web viewer, VNC, and RDP.
+# FNXVM - Multi-OS VM-in-a-container via QEMU/KVM with noVNC web viewer, built-in
+# Rust Argon2id auth gate, Vulkan (Venus), VFIO PCIe passthrough, VNC, and RDP.
 # Derived from qemus/qemu (MIT) and dockur/windows (MIT), rebased onto Debian 13.8 slim.
 # Never redistributes OS media; downloads and verifies official vendor ISOs at runtime.
 # Maintainer: Daniel G. Cosenza from FNX Labs
 
 ARG GO_BASE=golang:1.27.5-trixie@sha256:523e75d7317f946a01ec5c2be132f9b54a7440a23c82cc1c05410652921e8001
+ARG RUST_BASE=rust:1.100.1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e
 ARG DEBIAN_BASE=debian:13.8-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
-ARG FNXVM_VERSION=6.06.5
-ARG FNXVM_RELEASE=5
+ARG FNXVM_VERSION=6.06.6
+ARG FNXVM_RELEASE=6
 ARG WINDOWS_VERSION=6.06
 ARG QEMU_VERSION=7.50
 ARG WEBSOCKETD_VERSION=0.4.2
@@ -66,6 +68,27 @@ RUN --mount=type=cache,target=/go/pkg/mod \
        go -C "/src/boot-logo-${BOOT_LOGO_VERSION}/src" build \
          -trimpath -ldflags="-s -w -X main.Version=${BOOT_LOGO_VERSION}" -o /out/boot-logo . \
     && rm -rf /tmp/websocketd.tar.gz /tmp/boot-logo.tar.gz
+
+# ==============================================================================
+# Stage 1b: Build hardened Rust Argon2id authentication gate (fnxvm-auth-gate)
+# ==============================================================================
+FROM ${RUST_BASE} AS rust-builder
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+WORKDIR /src/auth-gate
+
+COPY auth-gate/Cargo.toml auth-gate/Cargo.lock ./
+COPY auth-gate/src ./src
+COPY auth-gate/assets ./assets
+COPY auth-gate/tests ./tests
+
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    set -eu \
+    && mkdir -p /out \
+    && cargo test --release --locked \
+    && cargo build --release --locked \
+    && install -m 0755 target/release/fnxvm-auth-gate /out/fnxvm-auth-gate
 
 # ==============================================================================
 # Stage 2: Build C helper (udfread), prepare verified noVNC, qemu.qmp, GPG keys,
@@ -229,6 +252,7 @@ RUN set -eu \
        libarchive-tools \
        libegl-mesa0 \
        libxml2-utils \
+       mesa-vulkan-drivers \
        mtools \
        net-tools \
        netcat-openbsd \
@@ -267,6 +291,7 @@ RUN set -eu \
 
 COPY --from=go-builder --chmod=755 /out/websocketd /usr/local/bin/websocketd
 COPY --from=go-builder --chmod=755 /out/boot-logo /run/boot-logo
+COPY --from=rust-builder --chmod=755 /out/fnxvm-auth-gate /usr/local/bin/fnxvm-auth-gate
 COPY --from=asset-builder --chmod=755 /out/bin/udfread /usr/bin/udfread
 COPY --from=asset-builder /out/novnc /usr/share/novnc
 COPY --from=asset-builder /out/python /usr/local/lib/fnxvm-python
@@ -297,6 +322,14 @@ ENV PYTHONPATH="/usr/local/lib/fnxvm-python" \
     VERSION="" \
     BOOT="" \
     GPU="auto" \
+    VRAM_SIZE="4G" \
+    VULKAN_ICD="" \
+    VULKAN_ALLOW_SW="N" \
+    VFIO_PCI="" \
+    VFIO_PRIMARY="N" \
+    VFIO_ROMFILE="" \
+    VFIO_MULTIFUNCTION="Y" \
+    VFIO_HIDE_KVM="Y" \
     CLIPBOARD="Y" \
     WINDOWS_VDAGENT="Y" \
     RDP="N" \
@@ -305,8 +338,11 @@ ENV PYTHONPATH="/usr/local/lib/fnxvm-python" \
     DISK_SIZE="64G" \
     WEB_PORT="8006" \
     WEB_TLS="N" \
-    WEB_AUTH="Y" \
+    WEB_AUTH="gate" \
     WEB_USER="fnxvm" \
+    WEB_AUTH_DURATION="14d" \
+    WEB_AUTH_TRUST_PROXY="N" \
+    WEB_AUTH_SECURE_COOKIE="N" \
     VNC_PORT="5900"
 
 VOLUME /storage

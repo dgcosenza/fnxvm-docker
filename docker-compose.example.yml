@@ -5,12 +5,16 @@
 # or supply a custom image URL with BOOT=https://example.invalid/custom.iso.
 #
 # Security notes:
-# - Web UI (8006) requires HTTP Basic Authentication (bcrypt) by default.
+# - Web UI (8006) enforces the built-in Rust Argon2id Authentication Gate by default
+#   (WEB_AUTH=gate) with signed session cookies, rate limiting, CSRF protection,
+#   selectable session duration (1d/7d/14d/30d), and instant logout revocation.
 #   Provide strong passwords via Docker secret files below, or omit them on first
 #   start to auto-generate a strong password printed once in container logs.
 # - VNC (5900) requires RFB authentication (max 8 characters). Keep port 5900
 #   bound to 127.0.0.1 or omit the port mapping completely and use noVNC on 8006.
-# - Never publish 8006, 5900, or 3389 directly to the public Internet without TLS.
+# - When exposing port 8006 behind an HTTPS reverse proxy, set WEB_AUTH_TRUST_PROXY=Y
+#   and WEB_AUTH_SECURE_COOKIE=Y (or use built-in WEB_TLS=Y). Never publish 5900 or
+#   3389 directly to the public Internet.
 
 services:
   fnxvm:
@@ -23,8 +27,16 @@ services:
       DESKTOP: "gnome"
       # For OS=windows: any dockur/windows VERSION (e.g. 11, 11l, 11i, 10, 2025)
       # VERSION: "11"
-      # Video acceleration: auto (default) | virtio | virgl | qxl | std
+      # Video acceleration: auto (default) | virtio | virgl | venus (Vulkan) | qxl | std | none
       GPU: "auto"
+      # VirtIO-GPU Venus Vulkan host memory budget (used when GPU=venus)
+      # VRAM_SIZE: "4G"
+      # Optional PCIe GPU passthrough via VFIO (bind host GPU to vfio-pci first):
+      # VFIO_PCI: "01:00.0,01:00.1"
+      # VFIO_PRIMARY: "N"
+      # VFIO_ROMFILE: "/roms/gpu.rom"
+      # VFIO_MULTIFUNCTION: "Y"
+      # VFIO_HIDE_KVM: "Y"
       # Host <-> guest clipboard via QEMU vdagent / virtio-serial (Y | N)
       CLIPBOARD: "Y"
       # Auto-stage official SHA-256-verified spice-vdagent MSI during Windows x64/x86 unattended setup (Y | N)
@@ -36,9 +48,13 @@ services:
       # WEB_TLS_SAN: "DNS:vm.example.test,IP:192.0.2.10"
       # WEB_TLS_CERT: "/certs/fullchain.pem"
       # WEB_TLS_KEY: "/certs/privkey.pem"
-      # Web UI authentication (default WEB_AUTH=Y; never collides with Windows USERNAME/PASSWORD)
-      WEB_AUTH: "Y"
+      # Built-in Rust Argon2id Authentication Gate (gate [default] | basic | N)
+      WEB_AUTH: "gate"
       WEB_USER: "fnxvm"
+      WEB_AUTH_DURATION: "14d"
+      # Set both to Y when exposing 8006 behind an HTTPS reverse proxy:
+      # WEB_AUTH_TRUST_PROXY: "Y"
+      # WEB_AUTH_SECURE_COOKIE: "Y"
       WEB_PASSWORD_FILE: "/run/secrets/fnxvm_web_password"
       VNC_PASSWORD_FILE: "/run/secrets/fnxvm_vnc_password"
       RAM_SIZE: "4G"
@@ -50,11 +66,19 @@ services:
     devices:
       - /dev/kvm:/dev/kvm
       - /dev/net/tun:/dev/net/tun
-      # Optional hardware OpenGL (VirGL) render node (use with GPU=auto or GPU=virgl):
+      # Optional hardware OpenGL (VirGL) or Vulkan (Venus) render node:
       # - /dev/dri:/dev/dri
+      # Optional PCIe GPU passthrough (VFIO):
+      # - /dev/vfio/vfio:/dev/vfio/vfio
+      # - /dev/vfio/14:/dev/vfio/14
     # Optional: pass host render group GID when using /dev/dri:
     # group_add:
     #   - "109"
+    # Optional: raise memlock limit when using VFIO_PCI GPU passthrough:
+    # ulimits:
+    #   memlock:
+    #     soft: -1
+    #     hard: -1
     cap_drop:
       - ALL
     cap_add:
@@ -68,7 +92,7 @@ services:
     security_opt:
       - no-new-privileges:true
     ports:
-      - "127.0.0.1:8006:8006"     # noVNC web viewer (HTTP Basic Auth + bcrypt)
+      - "127.0.0.1:8006:8006"     # noVNC web viewer (Rust Argon2id Auth Gate)
       # VNC (RFB auth max 8 chars; omit or keep bound to 127.0.0.1 only):
       # - "127.0.0.1:5900:5900/tcp"
       # RDP (Windows guests; keep bound to 127.0.0.1 or private tunnel):

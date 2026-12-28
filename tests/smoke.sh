@@ -253,8 +253,12 @@ GEN_PASS="$(printf '%s\n' "$C1_LOGS" | awk '/^[[:space:]]*Password:/ {print $2; 
   exit 1
 }
 
-# Verify persisted Argon2id secrets.env exists (mode 0600) and never stores plaintext.
-SECRETS_FILE="${TMPDIR_SMOKE}/storage-persist/.fnxvm-auth/secrets.env"
+# Verify persisted Argon2id secrets.env exists (mode 0600 inside 0700 dir) and never stores plaintext.
+AUTH_DIR="${TMPDIR_SMOKE}/storage-persist/.fnxvm-auth"
+SECRETS_FILE="${AUTH_DIR}/secrets.env"
+test -d "$AUTH_DIR" || { echo "missing persisted ${AUTH_DIR}" >&2; exit 1; }
+dir_mode="$(stat -c '%a' "$AUTH_DIR" 2>/dev/null || stat -f '%Lp' "$AUTH_DIR")"
+[ "$dir_mode" = "700" ] || { echo "expected 0700 on ${AUTH_DIR}, got ${dir_mode}" >&2; exit 1; }
 test -s "$SECRETS_FILE" || { echo "missing persisted ${SECRETS_FILE}" >&2; exit 1; }
 sec_mode="$(stat -c '%a' "$SECRETS_FILE" 2>/dev/null || stat -f '%Lp' "$SECRETS_FILE")"
 [ "$sec_mode" = "600" ] || { echo "expected 0600 on ${SECRETS_FILE}, got ${sec_mode}" >&2; exit 1; }

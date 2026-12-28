@@ -584,11 +584,12 @@ async fn handle_logout_submit(State(state): State<Arc<AppState>>, headers: Heade
     } else {
         redirect_response(StatusCode::SEE_OTHER, redirect_loc)
     };
-    // Clear both cookie names to ensure complete logout regardless of HTTP/HTTPS transition.
-    res.headers_mut().append(
-        header::SET_COOKIE,
-        build_set_cookie_header(SECURE_COOKIE_NAME, "", 0, true),
-    );
+    if state.config.is_https(&headers) {
+        res.headers_mut().append(
+            header::SET_COOKIE,
+            build_set_cookie_header(SECURE_COOKIE_NAME, "", 0, true),
+        );
+    }
     res.headers_mut().append(
         header::SET_COOKIE,
         build_set_cookie_header(PLAIN_COOKIE_NAME, "", 0, false),

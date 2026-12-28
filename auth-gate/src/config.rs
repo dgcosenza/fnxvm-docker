@@ -83,8 +83,9 @@ impl GateConfig {
             .or_else(|| env_non_empty("TRUST_PROXY"))
             .is_some_and(|v| parse_env_bool(&v));
         let force_secure_cookie = env_non_empty("WEB_AUTH_SECURE_COOKIE")
-            .or_else(|| env_non_empty("WEB_TLS"))
-            .is_some_and(|v| parse_env_bool(&v) || v.eq_ignore_ascii_case("selfsigned"));
+            .is_some_and(|v| parse_env_bool(&v))
+            || env_non_empty("WEB_TLS")
+                .is_some_and(|v| parse_env_bool(&v) || v.eq_ignore_ascii_case("selfsigned"));
 
         let default_duration_secs = env_non_empty("WEB_AUTH_DURATION")
             .and_then(|v| parse_allowed_duration(&v))

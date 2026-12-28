@@ -453,7 +453,7 @@ NGINX_EOF
 
 configureGateCredentials() {
 
-  mkdir -p "$AUTH_GATE_DIR" || return 1
+  makeDir "$AUTH_GATE_DIR" || return 1
   chmod 0700 "$AUTH_GATE_DIR" || true
 
   local existing_secret=""
@@ -727,7 +727,13 @@ startAuthGate() {
       error "Failed to start fnxvm-auth-gate!"
       return 1
     fi
-    [ -S "$AUTH_GATE_SOCKET" ] && return 0
+    if [ -S "$AUTH_GATE_SOCKET" ]; then
+      local db_file
+      for db_file in "$AUTH_GATE_DB" "${AUTH_GATE_DB}-wal" "${AUTH_GATE_DB}-shm"; do
+        [ -f "$db_file" ] && setOwner "$db_file" || true
+      done
+      return 0
+    fi
     sleep 0.1
   done
 

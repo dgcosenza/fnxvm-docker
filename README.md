@@ -211,11 +211,11 @@ Probes nginx's internal Unix socket (`/run/shm/nginx-health.sock` -> `/healthz`)
 | qemus/qemu | `7.50` |
 | Base OS | `Debian 13.8 (13.8-slim)` |
 | Architectures | `linux/amd64, linux/arm64` |
-| Uncompressed size (per arch) | `amd64: 247.2 MB, arm64: 1117.2 MB` |
-| Last verified build (UTC) | `2026-12-27` |
-| Published multi-arch digest | `dgcosenza/fnxvm@sha256:d197b6471a6ab759a734ad35245ec67cc0f0e45217edc5b1a37892973b7dcbdb` |
-| GHCR mirror | `ghcr.io/dgcosenza/fnxvm@sha256:d197b6471a6ab759a734ad35245ec67cc0f0e45217edc5b1a37892973b7dcbdb` |
-| GitLab mirror | `registry.gitlab.com/dgcosenza/containers/fnxvm@sha256:d197b6471a6ab759a734ad35245ec67cc0f0e45217edc5b1a37892973b7dcbdb` |
+| Uncompressed size (per arch) | `amd64: 269.3 MB, arm64: 1192.6 MB` |
+| Last verified build (UTC) | `2026-12-28` |
+| Published multi-arch digest | `dgcosenza/fnxvm@sha256:c213e77eee855aa39d2c800868510813cba3cccf6b976f8832dfd46422a33859` |
+| GHCR mirror | `ghcr.io/dgcosenza/fnxvm@sha256:c213e77eee855aa39d2c800868510813cba3cccf6b976f8832dfd46422a33859` |
+| GitLab mirror | `registry.gitlab.com/dgcosenza/containers/fnxvm@sha256:c213e77eee855aa39d2c800868510813cba3cccf6b976f8832dfd46422a33859` |
 | Supply chain | Cosign OIDC signed + SPDX & CycloneDX SBOM attestations + SLSA Build L3 provenance |
 | Security gate (Trivy + Grype on SBOM) | **0 fixable findings of any severity** (86 upstream-unfixed) |
 
@@ -236,7 +236,7 @@ Probes nginx's internal Unix socket (`/run/shm/nginx-health.sock` -> `/healthz`)
 - **qemus/qemu:** `7.50` -> `7.50`
 - **Base image:** `debian:13.8-slim` pinned at `sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979`
 - **Go builder:** `golang:1.27.5-trixie` pinned at `sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50`
-- `windows`: `Windows 11 (win11x64, build 26100.4349)`
+- **Rust builder:** `rust:1.100.1-slim-trixie` pinned at `sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e`
 <!-- versions:end -->
 
 ## Upgrade / migration

@@ -1,24 +1,27 @@
 #!/usr/bin/env bash
 # Smoke test suite for a built FNXVM candidate image.
 # Verifies:
-#   1. Default authenticated startup: generates strong first-start credentials,
-#      prints plaintext once, persists bcrypt hash ONLY under /storage, and
+#   1. Default authenticated startup (WEB_AUTH=gate, built-in Rust Argon2id gate):
+#      generates strong first-start credentials, prints plaintext once, persists
+#      Argon2id PHC hash ONLY under /storage/.fnxvm-auth/secrets.env (0600), and
 #      reaches Docker HEALTHCHECK=healthy with real QEMU (TCG mode).
-#   2. Web UI (8006) and WebSocket upgrade (/websockify) enforce HTTP Basic Auth:
-#      401 without creds, 401 with wrong creds, 200 / 101 with valid creds.
+#   2. Web UI (8006) and WebSocket upgrade (/websockify) enforce Argon2id gate:
+#      401 unauth (curl/WS), 302 -> /auth/login (browser HTML), 401 wrong creds,
+#      200 / 101 with signed session cookie, instant revocation on POST /auth/logout.
 #   3. VNC (5900) enforces RFB VNC Authentication (security type 2, never None).
 #   4. Persistence across restart: second container reusing /storage does NOT
-#      re-print the web password and still accepts the persisted credentials.
+#      re-print passwords and still accepts persisted Argon2id credentials.
 #   5. Clipboard host<->guest devices (virtio-serial-pci, qemu-vdagent,
 #      clipboard=on, com.redhat.spice.0) present in QEMU args and QMP query-chardev.
-#   6. GPU modes: unset/auto -> safe device (VGA/ramfb); GPU=virtio -> virtio GPU;
-#      GPU=virgl without /dev/dri -> clear fallback warning, healthy (no crash).
-#   7. Secret-file auth (WEB_PASSWORD_FILE / VNC_PASSWORD_FILE), CLIPBOARD=N,
-#      and WEB_AUTH=N escape hatch (with loud warning, VNC still authenticated).
-#   8. Required tools/modules/firmware/keyrings, negative healthcheck, non-root
-#      vmuser execution, and fail-fast validation on unknown OS/DESKTOP/GPU.
-#   9. Dynamic OS resolver HTTP 200 verification for all 7 supported OS values
-#      (windows, haiku, freebsd, daemonarchy, debian gnome/kde, ubuntu, omarchy).
+#   6. GPU modes: unset/auto -> safe device; GPU=virtio -> virtio GPU;
+#      GPU=venus (Vulkan) & GPU=virgl without /dev/dri -> clear fallback warning,
+#      healthy (no crash), plus QEMU venus/blob/hostmem & mesa-vulkan-drivers checks.
+#   7. VFIO PCIe passthrough helper unit verification (BDF validation, multifunction
+#      pcie-root-port topology, x-vga, romfile, KVM hiding, fail-fast invalid BDF).
+#   8. Legacy HTTP Basic Auth (WEB_AUTH=basic), secret-file auth, WEB_TLS=Y with
+#      __Host-fnxvm_session Secure cookie + WSS, CLIPBOARD=N, and WEB_AUTH=N escape hatch.
+#   9. Required tools/modules/firmware/keyrings, negative healthcheck, non-root
+#      vmuser execution, fail-fast validation, and all 7 dynamic OS resolvers.
 #
 # Maintainer: Daniel G. Cosenza from FNX Labs
 set -euo pipefail
@@ -84,15 +87,14 @@ wait_qemu_ready() {
 
 check_ws_upgrade() {
   local port="$1"
-  local user="$2"
-  local pass="$3"
-  local expected_code="$4"
-  local use_tls="${5:-0}"
-  python3 - "$port" "$user" "$pass" "$expected_code" "$use_tls" <<'PY'
+  local auth_header="$2"
+  local expected_code="$3"
+  local use_tls="${4:-0}"
+  python3 - "$port" "$auth_header" "$expected_code" "$use_tls" <<'PY'
 import base64, os, socket, ssl, sys
 port = int(sys.argv[1])
-user, pw, expected = sys.argv[2], sys.argv[3], sys.argv[4]
-use_tls = sys.argv[5] == "1"
+auth_hdr, expected = sys.argv[2], sys.argv[3]
+use_tls = sys.argv[4] == "1"
 ws_nonce = base64.b64encode(os.urandom(16)).decode()
 headers = [
     "GET /websockify HTTP/1.1",
@@ -102,9 +104,8 @@ headers = [
     "Sec-WebSocket-Version: 13",
     f"Sec-WebSocket-Key: {ws_nonce}",
 ]
-if user or pw:
-    tok = base64.b64encode(f"{user}:{pw}".encode()).decode()
-    headers.append(f"Authorization: Basic {tok}")
+if auth_hdr:
+    headers.append(auth_hdr)
 req = ("\r\n".join(headers) + "\r\n\r\n").encode()
 raw = socket.create_connection(("127.0.0.1", port), timeout=5)
 if use_tls:
@@ -129,6 +130,41 @@ if code != expected:
     print(f"ERROR: /websockify returned HTTP {code} (expected {expected}); line={status_line!r}", file=sys.stderr)
     sys.exit(1)
 PY
+}
+
+gate_login_get_cookie() {
+  local scheme="$1"
+  local port="$2"
+  local user="$3"
+  local pass="$4"
+  local cookie_name="$5"
+  local duration="${6:-14d}"
+  local tls_flag=""
+  [ "$scheme" = "https" ] && tls_flag="-k"
+  local hdrs
+  hdrs="$(curl $tls_flag -sS -D - -o /dev/null \
+    -X POST "${scheme}://127.0.0.1:${port}/auth/login" \
+    -H "Origin: ${scheme}://127.0.0.1:${port}" \
+    -H "Sec-Fetch-Site: same-origin" \
+    -H "Accept: application/json" \
+    -H "Content-Type: application/x-www-form-urlencoded" \
+    --data-urlencode "username=${user}" \
+    --data-urlencode "password=${pass}" \
+    --data-urlencode "duration=${duration}")"
+  local status
+  status="$(printf '%s\n' "$hdrs" | awk 'NR==1{print $2}')"
+  if [ "$status" != "200" ]; then
+    echo "ERROR: gate login returned HTTP ${status}" >&2
+    return 1
+  fi
+  local tok
+  tok="$(printf '%s\n' "$hdrs" | tr -d '\r' | sed -nE "s/^[Ss]et-[Cc]ookie:[[:space:]]*${cookie_name}=([^;]+).*/\1/p" | head -n 1)"
+  if [ -z "$tok" ]; then
+    echo "ERROR: expected Set-Cookie ${cookie_name} in gate login response" >&2
+    printf '%s\n' "$hdrs" >&2
+    return 1
+  fi
+  printf '%s' "$tok"
 }
 
 check_vnc_requires_auth() {
@@ -174,15 +210,13 @@ echo "==> smoke: image ${IMAGE}"
 ARCH="$(docker run --rm --entrypoint dpkg "$IMAGE" --print-architecture | tr -d '\r\n')"
 echo "Detected image architecture: ${ARCH}"
 
-# Create a 1 MiB synthetic boot disk so the real entrypoint, nginx, websocketd,
-# firmware loader, and QEMU process start cleanly without downloading a multi-GB ISO.
 dd if=/dev/zero of="${TMPDIR_SMOKE}/boot.img" bs=1M count=1 status=none
 mkdir -p "${TMPDIR_SMOKE}/storage-persist" "${TMPDIR_SMOKE}/secrets"
 
 # ==============================================================================
-# 1. First start with default auth (no WEB_PASSWORD / VNC_PASSWORD):
-#    generated password printed once, bcrypt hash persisted, auth enforced,
-#    safe GPU (auto), clipboard vdagent + QMP verified.
+# 1. First start with default Argon2id Auth Gate (no WEB_PASSWORD / VNC_PASSWORD):
+#    generated password printed once, Argon2id hash persisted 0600, gate enforced,
+#    safe GPU (auto), clipboard vdagent + QMP verified, Vulkan/VFIO modules checked.
 # ==============================================================================
 C1="fnxvm-smoke-c1-${TAG_PID}"
 CONTAINERS+=("$C1")
@@ -200,7 +234,7 @@ docker run -d \
   -e BOOT_MODE=uefi \
   "$IMAGE" >/dev/null
 
-echo -n "healthcheck (default auth + safe GPU + clipboard): "
+echo -n "healthcheck (default Argon2id gate + safe GPU + clipboard): "
 wait_healthy "$C1"
 echo "healthy"
 wait_qemu_ready "$C1"
@@ -219,58 +253,76 @@ GEN_PASS="$(printf '%s\n' "$C1_LOGS" | awk '/^[[:space:]]*Password:/ {print $2; 
   exit 1
 }
 
-# Verify persisted bcrypt hash exists (mode 0600) and never stores plaintext.
-HTPASSWD_FILE="${TMPDIR_SMOKE}/storage-persist/.fnxvm-web.htpasswd"
-test -s "$HTPASSWD_FILE" || { echo "missing persisted ${HTPASSWD_FILE}" >&2; exit 1; }
-ht_mode="$(stat -c '%a' "$HTPASSWD_FILE")"
-[ "$ht_mode" = "600" ] || { echo "expected 0600 on ${HTPASSWD_FILE}, got ${ht_mode}" >&2; exit 1; }
-grep -Eq '^fnxvm:\$2[aby]\$[0-9]{2}\$' "$HTPASSWD_FILE" || {
-  echo "persisted htpasswd is not a bcrypt hash" >&2
+# Verify persisted Argon2id secrets.env exists (mode 0600) and never stores plaintext.
+SECRETS_FILE="${TMPDIR_SMOKE}/storage-persist/.fnxvm-auth/secrets.env"
+test -s "$SECRETS_FILE" || { echo "missing persisted ${SECRETS_FILE}" >&2; exit 1; }
+sec_mode="$(stat -c '%a' "$SECRETS_FILE" 2>/dev/null || stat -f '%Lp' "$SECRETS_FILE")"
+[ "$sec_mode" = "600" ] || { echo "expected 0600 on ${SECRETS_FILE}, got ${sec_mode}" >&2; exit 1; }
+grep -Eq "^AUTH_PASSWORD_HASH='\\\$argon2id\\\$v=19\\\$m=65536,t=4,p=1\\\$" "$SECRETS_FILE" || {
+  echo "persisted secrets.env does not contain RFC 9106 Argon2id hash" >&2
   exit 1
 }
-if grep -Fq "$GEN_PASS" "$HTPASSWD_FILE"; then
-  echo "ERROR: plaintext password found in persisted htpasswd!" >&2
+if grep -Fq "$GEN_PASS" "$SECRETS_FILE"; then
+  echo "ERROR: plaintext password found in persisted secrets.env!" >&2
   exit 1
 fi
-echo "first-start generated password + bcrypt persistence: ok"
-# Independent VNC secret: printed once, persisted 0600, never a prefix of the web password.
+echo "first-start generated password + Argon2id persistence (0600): ok"
+
 GEN_VNC="$(printf '%s\n' "$C1_LOGS" | awk '/^[[:space:]]*Password:/ {n++; if (n==2) {print $2; exit}}')"
 VNC_SECRET_FILE="${TMPDIR_SMOKE}/storage-persist/.fnxvm-vnc.secret"
 [ "${#GEN_VNC}" -eq 8 ] || { echo "failed to parse generated VNC password (len=${#GEN_VNC})" >&2; exit 1; }
 test -s "$VNC_SECRET_FILE" || { echo "missing persisted ${VNC_SECRET_FILE}" >&2; exit 1; }
-[ "$(stat -c '%a' "$VNC_SECRET_FILE")" = "600" ] || { echo "expected 0600 on ${VNC_SECRET_FILE}" >&2; exit 1; }
+vnc_mode="$(stat -c '%a' "$VNC_SECRET_FILE" 2>/dev/null || stat -f '%Lp' "$VNC_SECRET_FILE")"
+[ "$vnc_mode" = "600" ] || { echo "expected 0600 on ${VNC_SECRET_FILE}, got ${vnc_mode}" >&2; exit 1; }
 case "$GEN_PASS" in
   "$GEN_VNC"*) echo "ERROR: VNC password is derived from the web password!" >&2; exit 1 ;;
 esac
 echo "independent VNC secret (printed once, persisted 0600): ok"
 
-
 WEB_PORT_1="$(docker port "$C1" 8006/tcp | head -n 1 | awk -F: '{print $NF}')"
 VNC_PORT_1="$(docker port "$C1" 5900/tcp | head -n 1 | awk -F: '{print $NF}')"
 
-# HTTP Basic Auth tests on 8006 (/)
-BAD_PW="invalid"
-c_noauth="$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${WEB_PORT_1}/")"
-[ "$c_noauth" = "401" ] || { echo "expected 401 without creds, got ${c_noauth}" >&2; exit 1; }
+# Argon2id gate auth checks on 8006
+[ "$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${WEB_PORT_1}/")" = "401" ]
+[ "$(curl -sS -H 'Accept: text/html' -o /dev/null -w '%{http_code}' "http://127.0.0.1:${WEB_PORT_1}/vnc.html")" = "302" ]
+[ "$(curl -sS "http://127.0.0.1:${WEB_PORT_1}/auth/session")" = '{"authenticated":false}' ]
+[ "$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${WEB_PORT_1}/auth/login")" = "200" ]
 
-c_wrong="$(curl -sS -u "fnxvm:${BAD_PW}" -o /dev/null -w '%{http_code}' "http://127.0.0.1:${WEB_PORT_1}/")"
+# Wrong password returns 401
+c_wrong="$(curl -sS -o /dev/null -w '%{http_code}' \
+  -X POST "http://127.0.0.1:${WEB_PORT_1}/auth/login" \
+  -H "Origin: http://127.0.0.1:${WEB_PORT_1}" \
+  -H "Sec-Fetch-Site: same-origin" \
+  -H "Accept: application/json" \
+  --data-urlencode "username=fnxvm" \
+  --data-urlencode "password=invalid")"
 [ "$c_wrong" = "401" ] || { echo "expected 401 with wrong creds, got ${c_wrong}" >&2; exit 1; }
 
-c_ok="$(curl -fsS -u "${GEN_USER}:${GEN_PASS}" -o "${TMPDIR_SMOKE}/web.html" -w '%{http_code}' "http://127.0.0.1:${WEB_PORT_1}/")"
-[ "$c_ok" = "200" ] || { echo "expected 200 with valid creds, got ${c_ok}" >&2; exit 1; }
+# Valid login -> session cookie -> 200 / and 101 /websockify -> logout revokes cookie
+SESS_TOK_1="$(gate_login_get_cookie "http" "$WEB_PORT_1" "$GEN_USER" "$GEN_PASS" "fnxvm_session" "14d")"
+c_ok="$(curl -fsS -H "Cookie: fnxvm_session=${SESS_TOK_1}" -o "${TMPDIR_SMOKE}/web.html" -w '%{http_code}' "http://127.0.0.1:${WEB_PORT_1}/")"
+[ "$c_ok" = "200" ] || { echo "expected 200 with session cookie, got ${c_ok}" >&2; exit 1; }
 grep -qi '<html' "${TMPDIR_SMOKE}/web.html" || { echo "web viewer response is not HTML" >&2; exit 1; }
 
-# WebSocket /websockify auth checks (401 unauth, 401 wrong, 101 valid)
-check_ws_upgrade "$WEB_PORT_1" "" "" "401"
-check_ws_upgrade "$WEB_PORT_1" "fnxvm" "$BAD_PW" "401"
-check_ws_upgrade "$WEB_PORT_1" "$GEN_USER" "$GEN_PASS" "101"
-echo "web UI (401/401/200) and /websockify (401/401/101) auth: ok"
+check_ws_upgrade "$WEB_PORT_1" "" "401"
+check_ws_upgrade "$WEB_PORT_1" "Cookie: fnxvm_session=forged" "401"
+check_ws_upgrade "$WEB_PORT_1" "Cookie: fnxvm_session=${SESS_TOK_1}" "101"
 
-# VNC RFB auth check (security type 2, never None) + full Extended Clipboard & legacy CutText protocol suite
+# Logout revokes session immediately
+c_out="$(curl -sS -o /dev/null -w '%{http_code}' \
+  -X POST "http://127.0.0.1:${WEB_PORT_1}/auth/logout" \
+  -H "Origin: http://127.0.0.1:${WEB_PORT_1}" \
+  -H "Sec-Fetch-Site: same-origin" \
+  -H "Cookie: fnxvm_session=${SESS_TOK_1}")"
+[ "$c_out" = "303" ] || { echo "expected 303 on logout, got ${c_out}" >&2; exit 1; }
+[ "$(curl -sS -H "Cookie: fnxvm_session=${SESS_TOK_1}" -o /dev/null -w '%{http_code}' "http://127.0.0.1:${WEB_PORT_1}/")" = "401" ]
+echo "Argon2id gate UI (401/302/200), /websockify (401/101), and logout revocation: ok"
+
+# VNC RFB auth check + Extended Clipboard suite
 check_vnc_requires_auth "$VNC_PORT_1"
 python3 "${SCRIPT_DIR}/test_rfb_clipboard.py" --host 127.0.0.1 --port "$VNC_PORT_1" --password "$GEN_VNC"
 
-# Headless Chromium (Playwright) noVNC Basic Auth + VNC Auth + live bidirectional clipboard test
+# Headless Chromium (Playwright) Argon2id gate login + VNC + clipboard + Sign out test
 if [ -n "$PLAYWRIGHT_PY" ]; then
   "$PLAYWRIGHT_PY" "${SCRIPT_DIR}/test_novnc_playwright.py" \
     --web-url "http://127.0.0.1:${WEB_PORT_1}" \
@@ -278,21 +330,26 @@ if [ -n "$PLAYWRIGHT_PY" ]; then
     --web-password "$GEN_PASS" \
     --vnc-host 127.0.0.1 \
     --vnc-port "$VNC_PORT_1" \
-    --vnc-password "$GEN_VNC"
+    --vnc-password "$GEN_VNC" \
+    --auth-mode gate
 else
   echo "Playwright not installed locally; skipping browser noVNC test (mandatory in CI)."
 fi
 
-# Verify QEMU args (safe GPU, password=on, virtio-serial, qemu-vdagent, com.redhat.spice.0),
-# live QMP query-chardev, required binaries/modules/keyrings, and noVNC clipboard UI.
+# Verify QEMU args, live QMP query-chardev, required binaries/modules/Vulkan/VFIO/keyrings, and noVNC UI.
 docker exec "$C1" bash -ceu '
-  for t in tini nginx websocketd passt udfread swtpm wimlib-imagex aria2c curl wget jq python3 xorriso 7z smbd gpgv cabextract xmlstarlet xz htpasswd fnxvm-resolve fnxvm-healthcheck; do
+  for t in tini nginx websocketd fnxvm-auth-gate passt udfread swtpm wimlib-imagex aria2c curl wget jq python3 xorriso 7z smbd gpgv cabextract xmlstarlet xz htpasswd fnxvm-resolve fnxvm-healthcheck; do
     command -v "$t" >/dev/null || { echo "missing tool: $t" >&2; exit 1; }
   done
+  fnxvm-auth-gate --version | grep -q "^fnxvm-auth-gate "
   test -x /run/boot-logo
   test -x /run/set-vnc-password.py
+  test -r /run/vfio.sh
   test -s /var/drivers.txz
   test -s /usr/share/novnc/vnc.html
+  test -s /usr/share/novnc/app/images/signout.svg
+  grep -q "noVNC_signout_button" /usr/share/novnc/vnc.html
+  grep -q "/auth/assets/signout.js" /usr/share/novnc/vnc.html
   grep -q "noVNC_clipboard_send_button" /usr/share/novnc/vnc.html
   grep -q "noVNC_clipboard_read_button" /usr/share/novnc/vnc.html
   grep -q "noVNC_clipboard_copy_button" /usr/share/novnc/vnc.html
@@ -302,6 +359,8 @@ docker exec "$C1" bash -ceu '
   grep -q "clipboardReadFromDevice" /usr/share/novnc/app/ui.js
   grep -q "handleCanvasClipboardKeydown" /usr/share/novnc/app/ui.js
   grep -q "extendedClipboardSupported" /usr/share/novnc/core/rfb.js
+  # Verify mesa-vulkan-drivers installed Vulkan ICD manifests
+  ls /usr/share/vulkan/icd.d/*.json >/dev/null
   test -s /etc/fnxvm/keys/debian-cd.gpg
   test -s /etc/fnxvm/keys/ubuntu-cd.gpg
   test -s /etc/fnxvm/keys/omarchy.gpg
@@ -311,7 +370,6 @@ docker exec "$C1" bash -ceu '
   kill -0 "$qpid"
   cmdline="$(tr "\0" " " < "/proc/${qpid}/cmdline")"
 
-  # Clipboard & VNC auth args
   for needle in "virtio-serial-pci" "qemu-vdagent" "clipboard=on" "com.redhat.spice.0" "password=on"; do
     if ! grep -Fq -- "$needle" <<< "$cmdline"; then
       echo "ERROR: expected ${needle} in QEMU cmdline: ${cmdline}" >&2
@@ -319,7 +377,6 @@ docker exec "$C1" bash -ceu '
     fi
   done
 
-  # Safe default GPU device (GPU unset / auto without /dev/dri) + OpenGL/SPICE module availability
   if [ "$(dpkg --print-architecture)" = "amd64" ]; then
     qbin="qemu-system-x86_64"
     mach="q35"
@@ -329,14 +386,19 @@ docker exec "$C1" bash -ceu '
     grep -Fq -- "-device VGA" <<< "$cmdline" || { echo "ERROR: expected -device VGA in cmdline: $cmdline" >&2; exit 1; }
     disp_help="$("$qbin" -M none -display help 2>&1 || true)"
     dev_help="$("$qbin" -M "$mach" -device help 2>&1 || true)"
+    vga_help="$("$qbin" -device virtio-vga-gl,help 2>&1 || true)"
     chr_help="$("$qbin" -M none -chardev help 2>&1 || true)"
-    grep -qw "egl-headless" <<< "$disp_help" || { echo "ERROR: egl-headless missing from -display help: $disp_help" >&2; exit 1; }
-    grep -Fq "name \"virtio-vga-gl\"" <<< "$dev_help" || { echo "ERROR: virtio-vga-gl missing from -device help" >&2; exit 1; }
-    grep -Fq "name \"qxl-vga\"" <<< "$dev_help" || { echo "ERROR: qxl-vga missing from -device help" >&2; exit 1; }
-    grep -qw "qemu-vdagent" <<< "$chr_help" || { echo "ERROR: qemu-vdagent missing from -chardev help: $chr_help" >&2; exit 1; }
-    test -s /usr/lib/x86_64-linux-gnu/qemu/chardev-spice.so || { echo "ERROR: chardev-spice.so missing" >&2; exit 1; }
-    test -s /usr/lib/x86_64-linux-gnu/qemu/ui-spice-core.so || { echo "ERROR: ui-spice-core.so missing" >&2; exit 1; }
-    test -s /usr/lib/x86_64-linux-gnu/qemu/ui-egl-headless.so || { echo "ERROR: ui-egl-headless.so missing" >&2; exit 1; }
+    grep -qw "egl-headless" <<< "$disp_help" || { echo "ERROR: egl-headless missing" >&2; exit 1; }
+    grep -Fq "name \"virtio-vga-gl\"" <<< "$dev_help" || { echo "ERROR: virtio-vga-gl missing" >&2; exit 1; }
+    grep -Fq "name \"vfio-pci\"" <<< "$dev_help" || { echo "ERROR: vfio-pci missing" >&2; exit 1; }
+    grep -Fq "venus=" <<< "$vga_help" || { echo "ERROR: virtio-vga-gl missing venus= property" >&2; exit 1; }
+    grep -Fq "blob=" <<< "$vga_help" || { echo "ERROR: virtio-vga-gl missing blob= property" >&2; exit 1; }
+    grep -Fq "hostmem=" <<< "$vga_help" || { echo "ERROR: virtio-vga-gl missing hostmem= property" >&2; exit 1; }
+    grep -Fq "name \"qxl-vga\"" <<< "$dev_help" || { echo "ERROR: qxl-vga missing" >&2; exit 1; }
+    grep -qw "qemu-vdagent" <<< "$chr_help" || { echo "ERROR: qemu-vdagent missing" >&2; exit 1; }
+    test -s /usr/lib/x86_64-linux-gnu/qemu/chardev-spice.so
+    test -s /usr/lib/x86_64-linux-gnu/qemu/ui-spice-core.so
+    test -s /usr/lib/x86_64-linux-gnu/qemu/ui-egl-headless.so
   else
     qbin="qemu-system-aarch64"
     mach="virt"
@@ -346,16 +408,20 @@ docker exec "$C1" bash -ceu '
     grep -Fq -- "-device ramfb" <<< "$cmdline" || { echo "ERROR: expected -device ramfb in cmdline: $cmdline" >&2; exit 1; }
     disp_help="$("$qbin" -M none -display help 2>&1 || true)"
     dev_help="$("$qbin" -M "$mach" -device help 2>&1 || true)"
+    vga_help="$("$qbin" -device virtio-gpu-gl-pci,help 2>&1 || true)"
     chr_help="$("$qbin" -M none -chardev help 2>&1 || true)"
-    grep -qw "egl-headless" <<< "$disp_help" || { echo "ERROR: egl-headless missing from -display help: $disp_help" >&2; exit 1; }
-    grep -Fq "name \"virtio-gpu-gl-pci\"" <<< "$dev_help" || { echo "ERROR: virtio-gpu-gl-pci missing from -device help" >&2; exit 1; }
-    grep -qw "qemu-vdagent" <<< "$chr_help" || { echo "ERROR: qemu-vdagent missing from -chardev help: $chr_help" >&2; exit 1; }
-    test -s /usr/lib/aarch64-linux-gnu/qemu/chardev-spice.so || { echo "ERROR: chardev-spice.so missing" >&2; exit 1; }
-    test -s /usr/lib/aarch64-linux-gnu/qemu/ui-spice-core.so || { echo "ERROR: ui-spice-core.so missing" >&2; exit 1; }
-    test -s /usr/lib/aarch64-linux-gnu/qemu/ui-egl-headless.so || { echo "ERROR: ui-egl-headless.so missing" >&2; exit 1; }
+    grep -qw "egl-headless" <<< "$disp_help" || { echo "ERROR: egl-headless missing" >&2; exit 1; }
+    grep -Fq "name \"virtio-gpu-gl-pci\"" <<< "$dev_help" || { echo "ERROR: virtio-gpu-gl-pci missing" >&2; exit 1; }
+    grep -Fq "name \"vfio-pci\"" <<< "$dev_help" || { echo "ERROR: vfio-pci missing" >&2; exit 1; }
+    grep -Fq "venus=" <<< "$vga_help" || { echo "ERROR: virtio-gpu-gl-pci missing venus= property" >&2; exit 1; }
+    grep -Fq "blob=" <<< "$vga_help" || { echo "ERROR: virtio-gpu-gl-pci missing blob= property" >&2; exit 1; }
+    grep -Fq "hostmem=" <<< "$vga_help" || { echo "ERROR: virtio-gpu-gl-pci missing hostmem= property" >&2; exit 1; }
+    grep -qw "qemu-vdagent" <<< "$chr_help" || { echo "ERROR: qemu-vdagent missing" >&2; exit 1; }
+    test -s /usr/lib/aarch64-linux-gnu/qemu/chardev-spice.so
+    test -s /usr/lib/aarch64-linux-gnu/qemu/ui-spice-core.so
+    test -s /usr/lib/aarch64-linux-gnu/qemu/ui-egl-headless.so
   fi
 
-  # Live QMP query-chardev assertion for vdagent
   python3 - <<PY
 import asyncio, json, sys
 from qemu.qmp import QMPClient
@@ -377,11 +443,11 @@ async def main():
 asyncio.run(main())
 PY
 '
-echo "tools, firmware, keyrings, safe GPU, clipboard args + live QMP query-chardev: ok"
+echo "tools, Vulkan ICDs, Venus/VFIO QEMU props, firmware, keyrings, safe GPU, clipboard + QMP: ok"
 
 # ==============================================================================
 # 2. Restart persistence check: reuse /storage without WEB_PASSWORD; password
-#    must NOT be printed again and original generated credentials must still work.
+#    must NOT be printed again and original Argon2id credentials must still work.
 # ==============================================================================
 docker rm -f "$C1" >/dev/null
 
@@ -417,8 +483,8 @@ if grep -Fq "$GEN_VNC" <<< "$C2_LOGS"; then
   echo "ERROR: restart reprinted the persisted VNC password!" >&2
   exit 1
 fi
-grep -q "persisted bcrypt hash" <<< "$C2_LOGS" || {
-  echo "expected persisted bcrypt hash notice on restart" >&2
+grep -q "persisted Argon2id hash" <<< "$C2_LOGS" || {
+  echo "expected persisted Argon2id hash notice on restart" >&2
   echo "$C2_LOGS" >&2
   exit 1
 }
@@ -426,13 +492,14 @@ grep -q "persisted bcrypt hash" <<< "$C2_LOGS" || {
 WEB_PORT_2="$(docker port "$C2" 8006/tcp | head -n 1 | awk -F: '{print $NF}')"
 VNC_PORT_2="$(docker port "$C2" 5900/tcp | head -n 1 | awk -F: '{print $NF}')"
 [ "$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${WEB_PORT_2}/")" = "401" ]
-[ "$(curl -sS -u "${GEN_USER}:${GEN_PASS}" -o /dev/null -w '%{http_code}' "http://127.0.0.1:${WEB_PORT_2}/")" = "200" ]
+SESS_TOK_2="$(gate_login_get_cookie "http" "$WEB_PORT_2" "$GEN_USER" "$GEN_PASS" "fnxvm_session" "1d")"
+[ "$(curl -sS -H "Cookie: fnxvm_session=${SESS_TOK_2}" -o /dev/null -w '%{http_code}' "http://127.0.0.1:${WEB_PORT_2}/")" = "200" ]
 check_vnc_requires_auth "$VNC_PORT_2"
-echo "restart credential persistence (printed once, hash reused, 401/200): ok"
+echo "restart Argon2id credential persistence (printed once, hash reused, 401/200): ok"
 docker rm -f "$C2" >/dev/null
 
 # ==============================================================================
-# 3. Secret-file auth (WEB_PASSWORD_FILE + VNC_PASSWORD_FILE) + GPU=virtio
+# 3. Legacy HTTP Basic Auth (WEB_AUTH=basic) + secret-file auth + GPU=virtio + RDP=Y
 # ==============================================================================
 SMOKE_WEB_PW="$(python3 -c 'import secrets; print(secrets.token_hex(12), end="")')"
 SMOKE_VNC_PW="$(python3 -c 'import secrets; print(secrets.token_hex(4), end="")')"
@@ -448,6 +515,7 @@ docker run -d \
   -v "${TMPDIR_SMOKE}/boot.img:/boot.img" \
   -v "${TMPDIR_SMOKE}/secrets/web_pw:/run/secrets/web_pw:ro" \
   -v "${TMPDIR_SMOKE}/secrets/vnc_pw:/run/secrets/vnc_pw:ro" \
+  -e WEB_AUTH=basic \
   -e WEB_USER=opsadmin \
   -e WEB_PASSWORD_FILE=/run/secrets/web_pw \
   -e VNC_PASSWORD_FILE=/run/secrets/vnc_pw \
@@ -474,6 +542,8 @@ WEB_PORT_3="$(docker port "$C3" 8006/tcp | head -n 1 | awk -F: '{print $NF}')"
 VNC_PORT_3="$(docker port "$C3" 5900/tcp | head -n 1 | awk -F: '{print $NF}')"
 [ "$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${WEB_PORT_3}/")" = "401" ]
 [ "$(curl -sS -u "opsadmin:${SMOKE_WEB_PW}" -o /dev/null -w '%{http_code}' "http://127.0.0.1:${WEB_PORT_3}/")" = "200" ]
+BASIC_B64="$(printf 'opsadmin:%s' "$SMOKE_WEB_PW" | base64 | tr -d '\r\n')"
+check_ws_upgrade "$WEB_PORT_3" "Authorization: Basic ${BASIC_B64}" "101"
 check_vnc_requires_auth "$VNC_PORT_3"
 
 docker exec -e SMOKE_VNC_PW="$SMOKE_VNC_PW" "$C3" bash -ceu '
@@ -488,21 +558,18 @@ docker exec -e SMOKE_VNC_PW="$SMOKE_VNC_PW" "$C3" bash -ceu '
   else
     grep -q -- "-device virtio-gpu-pci" <<< "$cmdline"
   fi
-  # Verify RDP=Y forwards 3389 TCP and UDP in user-mode networking (passt or slirp)
   if ! grep -q "hostfwd=tcp::3389-" <<< "$cmdline"; then
     if ! ps -ef | grep -E "passt.*-t [^ ]*3389" | grep -vq grep; then
       echo "ERROR: expected RDP=Y to forward 3389/tcp in user-mode networking" >&2
-      echo "cmdline: $cmdline" >&2
-      ps -ef >&2
       exit 1
     fi
   fi
 '
-echo "WEB_PASSWORD_FILE + VNC_PASSWORD_FILE + GPU=virtio + RDP=Y: ok"
+echo "WEB_AUTH=basic + WEB_PASSWORD_FILE + VNC_PASSWORD_FILE + GPU=virtio + RDP=Y: ok"
 docker rm -f "$C3" >/dev/null
 
 # ==============================================================================
-# 3b. Built-in HTTPS/WSS (WEB_TLS=Y) + persisted self-signed ECDSA cert + WSS
+# 3b. Built-in HTTPS/WSS (WEB_TLS=Y) + Argon2id Gate (__Host-fnxvm_session Secure)
 # ==============================================================================
 mkdir -p "${TMPDIR_SMOKE}/storage-tls"
 C5="fnxvm-smoke-c5-${TAG_PID}"
@@ -528,7 +595,7 @@ docker run -d \
   -e BOOT_MODE=uefi \
   "$IMAGE" >/dev/null
 
-echo -n "healthcheck (WEB_TLS=Y self-signed HTTPS/WSS): "
+echo -n "healthcheck (WEB_TLS=Y + Argon2id gate HTTPS/WSS): "
 wait_healthy "$C5"
 echo "healthy"
 wait_qemu_ready "$C5"
@@ -536,7 +603,8 @@ wait_qemu_ready "$C5"
 TLS_CRT="${TMPDIR_SMOKE}/storage-tls/.fnxvm-tls.crt"
 TLS_KEY="${TMPDIR_SMOKE}/storage-tls/.fnxvm-tls.key"
 test -s "$TLS_CRT" && test -s "$TLS_KEY" || { echo "missing persisted TLS cert/key" >&2; exit 1; }
-[ "$(stat -c '%a' "$TLS_KEY")" = "600" ] || { echo "expected 0600 on ${TLS_KEY}" >&2; exit 1; }
+tls_mode="$(stat -c '%a' "$TLS_KEY" 2>/dev/null || stat -f '%Lp' "$TLS_KEY")"
+[ "$tls_mode" = "600" ] || { echo "expected 0600 on ${TLS_KEY}, got ${tls_mode}" >&2; exit 1; }
 TLS_TEXT="$(openssl x509 -in "$TLS_CRT" -noout -text)"
 grep -q "DNS:vm.example.test" <<< "$TLS_TEXT" || { echo "missing custom DNS SAN in TLS cert" >&2; exit 1; }
 grep -q "IP Address:192.0.2.10" <<< "$TLS_TEXT" || { echo "missing custom IP SAN in TLS cert" >&2; exit 1; }
@@ -545,10 +613,10 @@ TLS_FP_1="$(openssl x509 -in "$TLS_CRT" -noout -fingerprint -sha256)"
 WEB_PORT_5="$(docker port "$C5" 8006/tcp | head -n 1 | awk -F: '{print $NF}')"
 VNC_PORT_5="$(docker port "$C5" 5900/tcp | head -n 1 | awk -F: '{print $NF}')"
 [ "$(curl -ksS -o /dev/null -w '%{http_code}' "https://127.0.0.1:${WEB_PORT_5}/")" = "401" ]
-[ "$(curl -ksS -u "tlsadmin:invalid" -o /dev/null -w '%{http_code}' "https://127.0.0.1:${WEB_PORT_5}/")" = "401" ]
-[ "$(curl -ksS -u "tlsadmin:${SMOKE_WEB_PW}" -o /dev/null -w '%{http_code}' "https://127.0.0.1:${WEB_PORT_5}/")" = "200" ]
-check_ws_upgrade "$WEB_PORT_5" "" "" "401" "1"
-check_ws_upgrade "$WEB_PORT_5" "tlsadmin" "$SMOKE_WEB_PW" "101" "1"
+TLS_TOK="$(gate_login_get_cookie "https" "$WEB_PORT_5" "tlsadmin" "$SMOKE_WEB_PW" "__Host-fnxvm_session" "30d")"
+[ "$(curl -ksS -H "Cookie: __Host-fnxvm_session=${TLS_TOK}" -o /dev/null -w '%{http_code}' "https://127.0.0.1:${WEB_PORT_5}/")" = "200" ]
+check_ws_upgrade "$WEB_PORT_5" "" "401" "1"
+check_ws_upgrade "$WEB_PORT_5" "Cookie: __Host-fnxvm_session=${TLS_TOK}" "101" "1"
 
 if [ -n "$PLAYWRIGHT_PY" ]; then
   "$PLAYWRIGHT_PY" "${SCRIPT_DIR}/test_novnc_playwright.py" \
@@ -558,6 +626,7 @@ if [ -n "$PLAYWRIGHT_PY" ]; then
     --vnc-host 127.0.0.1 \
     --vnc-port "$VNC_PORT_5" \
     --vnc-password "$SMOKE_VNC_PW" \
+    --auth-mode gate \
     --tls-only
 fi
 docker rm -f "$C5" >/dev/null
@@ -586,11 +655,11 @@ docker run -d \
 wait_healthy "$C5B"
 TLS_FP_2="$(openssl x509 -in "$TLS_CRT" -noout -fingerprint -sha256)"
 [ "$TLS_FP_1" = "$TLS_FP_2" ] || { echo "TLS cert changed across restart!" >&2; exit 1; }
-echo "WEB_TLS=Y (HTTPS/WSS 401/200/101, SAN, 0600 key, cert persistence): ok"
+echo "WEB_TLS=Y + Argon2id gate (__Host-fnxvm_session Secure, 401/200/101, SAN, cert persistence): ok"
 docker rm -f "$C5B" >/dev/null
 
 # ==============================================================================
-# 4. GPU=virgl without /dev/dri (graceful fallback, no crash) + CLIPBOARD=N + WEB_AUTH=N
+# 4. GPU=venus (Vulkan) without /dev/dri (graceful fallback, no crash) + CLIPBOARD=N + WEB_AUTH=N
 # ==============================================================================
 C4="fnxvm-smoke-c4-${TAG_PID}"
 CONTAINERS+=("$C4")
@@ -599,7 +668,8 @@ docker run -d \
   -p 127.0.0.1::8006 \
   -p 127.0.0.1::5900 \
   -v "${TMPDIR_SMOKE}/boot.img:/boot.img" \
-  -e GPU=virgl \
+  -e GPU=venus \
+  -e VRAM_SIZE=2G \
   -e CLIPBOARD=N \
   -e WEB_AUTH=N \
   -e KVM=N \
@@ -614,8 +684,8 @@ wait_healthy "$C4"
 wait_qemu_ready "$C4"
 
 C4_LOGS="$(docker logs "$C4" 2>&1)"
-grep -qi "falling back to software rendering" <<< "$C4_LOGS" || {
-  echo "expected VirGL fallback warning in logs" >&2
+grep -qi "GPU=venus requested" <<< "$C4_LOGS" && grep -qi "falling back to software rendering" <<< "$C4_LOGS" || {
+  echo "expected GPU=venus fallback warning in logs" >&2
   echo "$C4_LOGS" >&2
   exit 1
 }
@@ -638,11 +708,11 @@ docker exec "$C4" bash -ceu '
     exit 1
   fi
 '
-echo "GPU=virgl fallback without /dev/dri + CLIPBOARD=N + WEB_AUTH=N: ok"
+echo "GPU=venus fallback without /dev/dri + CLIPBOARD=N + WEB_AUTH=N: ok"
 docker rm -f "$C4" >/dev/null
 
 # ==============================================================================
-# 5. Negative healthcheck, non-root vmuser, and fail-fast input validation
+# 5. Negative healthcheck, non-root vmuser, VFIO helper unit tests, and fail-fast checks
 # ==============================================================================
 if docker run --rm --entrypoint /usr/local/bin/fnxvm-healthcheck "$IMAGE" >/dev/null 2>&1; then
   echo "negative healthcheck test failed: expected non-zero exit when web server is stopped" >&2
@@ -654,6 +724,53 @@ nonroot_user="$(docker run --rm --user vmuser --entrypoint whoami "$IMAGE")"
 [ "$nonroot_user" = "vmuser" ] || { echo "unexpected non-root user: ${nonroot_user}" >&2; exit 1; }
 docker run --rm --user vmuser --entrypoint fnxvm-resolve "$IMAGE" --list | grep "daemonarchy" >/dev/null
 echo "non-root (vmuser) execution: ok"
+
+# VFIO helper unit tests (mocked sysfs + /dev/vfio inside container)
+docker run --rm --entrypoint bash "$IMAGE" -ceu '
+  . /run/utils.sh
+  . /run/vfio.sh
+
+  # BDF normalization
+  [ "$(vfioNormalizeBdf "01:00.0")" = "0000:01:00.0" ]
+  [ "$(vfioNormalizeBdf "0000:0A:00.1")" = "0000:0a:00.1" ]
+  if vfioNormalizeBdf "01:00.0,evil=1" >/dev/null 2>&1; then exit 1; fi
+  if vfioNormalizeBdf "not-a-bdf" >/dev/null 2>&1; then exit 1; fi
+
+  # Mocked sysfs + /dev/vfio multifunction GPU + Audio + primary x-vga + romfile
+  mock="$(mktemp -d)"
+  trap "rm -rf \"$mock\"" EXIT
+  mkdir -p "$mock/sys/0000:01:00.0" "$mock/sys/0000:01:00.1" "$mock/dev" "$mock/drivers/vfio-pci" "$mock/groups/14"
+  touch "$mock/dev/vfio" "$mock/dev/14"
+  printf "ROM" > "$mock/gpu.rom"
+  ln -s "$mock/drivers/vfio-pci" "$mock/sys/0000:01:00.0/driver"
+  ln -s "$mock/drivers/vfio-pci" "$mock/sys/0000:01:00.1/driver"
+  ln -s "$mock/groups/14" "$mock/sys/0000:01:00.0/iommu_group"
+  ln -s "$mock/groups/14" "$mock/sys/0000:01:00.1/iommu_group"
+
+  qemuHasDevice() { [ "$1" = "vfio-pci" ]; }
+  VFIO_SYSFS_ROOT="$mock/sys"
+  VFIO_DEV_ROOT="$mock/dev"
+  VFIO_PCI="01:00.0,01:00.1"
+  VFIO_PRIMARY="Y"
+  VFIO_ROMFILE="$mock/gpu.rom"
+  VFIO_MULTIFUNCTION="Y"
+  VFIO_HIDE_KVM="Y"
+  PLATFORM="x64"
+  vfioConfigure
+  [ "$FNXVM_VFIO_ACTIVE" = "Y" ]
+  [ "$FNXVM_VFIO_HIDE_KVM" = "Y" ]
+  grep -Fq -- "-device pcie-root-port,id=vfio_rp0,bus=pcie.0,chassis=20,slot=20" <<< "$VFIO_OPTS"
+  grep -Fq -- "-device vfio-pci,host=0000:01:00.0,bus=vfio_rp0,addr=0x0.0,multifunction=on,x-vga=on,romfile=$mock/gpu.rom" <<< "$VFIO_OPTS"
+  grep -Fq -- "-device vfio-pci,host=0000:01:00.1,bus=vfio_rp0,addr=0x0.1" <<< "$VFIO_OPTS"
+
+  # Negative: unbound driver must fail closed
+  rm -f "$mock/sys/0000:01:00.0/driver"
+  if vfioCheckHostDevice "0000:01:00.0" 2>/dev/null; then
+    echo "ERROR: vfioCheckHostDevice accepted unbound PCI device!" >&2
+    exit 1
+  fi
+'
+echo "VFIO PCIe passthrough validation + multifunction root-port unit tests: ok"
 
 if err_out="$(docker run --rm -e OS=not-a-valid-os "$IMAGE" 2>&1)"; then
   echo "expected unknown OS to fail fast" >&2
@@ -676,6 +793,20 @@ fi
 grep -qi "Valid GPU values" <<< "$err_out" || { echo "missing valid GPU list in error: $err_out" >&2; exit 1; }
 echo "negative invalid GPU test: ok"
 
+if err_out="$(docker run --rm -e VFIO_PCI="01:00.0;id" "$IMAGE" 2>&1)"; then
+  echo "expected invalid VFIO_PCI to fail fast" >&2
+  exit 1
+fi
+grep -qi "Invalid VFIO_PCI" <<< "$err_out" || { echo "missing VFIO_PCI error: $err_out" >&2; exit 1; }
+echo "negative invalid VFIO_PCI test: ok"
+
+if err_out="$(docker run --rm -e WEB_AUTH="invalidmode" "$IMAGE" 2>&1)"; then
+  echo "expected invalid WEB_AUTH to fail fast" >&2
+  exit 1
+fi
+grep -qi "Invalid WEB_AUTH" <<< "$err_out" || { echo "missing WEB_AUTH error: $err_out" >&2; exit 1; }
+echo "negative invalid WEB_AUTH test: ok"
+
 # Resolver dry-run via entrypoint (RESOLVE_ONLY=1) and custom BOOT URL.
 docker run --rm -e RESOLVE_ONLY=1 -e OS=debian -e DESKTOP=gnome "$IMAGE" | grep "^ISO URL:" >/dev/null
 docker run --rm -e RESOLVE_ONLY=1 -e BOOT="https://example.invalid/custom.iso" "$IMAGE" | grep "https://example.invalid/custom.iso" >/dev/null
@@ -691,7 +822,6 @@ docker run --rm --entrypoint bash "$IMAGE" -ceu '
   test -s "$stage/\$OEM\$/\$\$/Setup/Scripts/spice-vdagent.msi"
   stageSetupCompleteWrapper "$stage"
   grep -q "spice-vdagent.msi" "$stage/\$OEM\$/\$\$/Setup/Scripts/SetupComplete.cmd"
-  # Negative test: corrupted payload must fail closed
   bad="$stage/bad.msi"
   printf "corrupted" > "$bad"
   if verifyWindowsVdagentSha256 "$bad" "spice-vdagent-x64-0.10.0.msi" "77629435705bc27dd7d2525e9d2084f72dbab5fdbf310e812f91332fe18d00eb" "" 2>/dev/null; then
@@ -710,8 +840,6 @@ if [ -n "${GH_TOKEN:-}" ]; then
   GH_ENV_ARGS=(-e GH_TOKEN)
 fi
 
-# Cross-check extracted binary keyrings with host gpg --import (if installed) to
-# confirm GnuPG itself imports every pinned primary key with a valid User ID.
 if command -v gpg >/dev/null 2>&1; then
   for spec in \
     "debian-cd.gpg:10460DAD76165AD81FBC0CE9988021A964E6EA7D,DF9B9C49EAA9298432589D76DA87E80D6294BE9B,F41D30342F3546695F65C66942468F4009EA8AC3" \
@@ -737,11 +865,7 @@ if command -v gpg >/dev/null 2>&1; then
   done
 fi
 
-# Execute full keyring + live gpgv (Debian amd64/arm64, Ubuntu amd64/arm64,
-# Omarchy) + Daemonarchy/FreeBSD/Haiku checksum-file verification INSIDE the image.
 docker run --rm -i "${GH_ENV_ARGS[@]}" --entrypoint python3 "$IMAGE" - < "${SCRIPT_DIR}/test_verify_keyrings.py"
-
-# Execute redirect pre-resolution, mirror fallback, and non-Range downgrade tests INSIDE the image.
 docker run --rm -i --entrypoint python3 "$IMAGE" - < "${SCRIPT_DIR}/test_download_redirects.py"
 
 # ==============================================================================
@@ -761,7 +885,7 @@ docker run --rm "${GH_ENV_ARGS[@]}" --entrypoint fnxvm-resolve "$IMAGE" windows 
 if [ "$ARCH" = "amd64" ]; then
   docker run --rm "${GH_ENV_ARGS[@]}" --entrypoint fnxvm-resolve "$IMAGE" haiku --arch amd64 --verify-urls
 else
-  if docker run --rm "${GH_ENV_ARGS[@]}" --entrypoint fnxvm-resolve "$IMAGE" haiku --arch arm64 >/dev/null 2>&1; then
+  if docker run --rm --entrypoint fnxvm-resolve "$IMAGE" haiku --arch arm64 >/dev/null 2>&1; then
     echo "expected Haiku on arm64 to fail fast" >&2
     exit 1
   fi

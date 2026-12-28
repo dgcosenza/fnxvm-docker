@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign out - FNXVM</title>
+  <meta name="description" content="Sign out and revoke your active FNXVM session.">
+  <meta name="theme-color" content="#0b1020">
+  <link rel="icon" type="image/svg+xml" href="/auth/assets/favicon.svg">
+  <style><!--INLINE_CSS--></style>
+</head>
+<body>
+  <div class="page">
+    <main class="auth-wrap" aria-labelledby="logout-heading">
+      <div class="env-pill" role="status" aria-label="Session control">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span class="env-tag">FNXVM</span>
+        <span class="env-sep" aria-hidden="true">&middot;</span>
+        <span>Session Control</span>
+      </div>
+
+      <section class="login-card">
+        <header class="card-header">
+          <div class="logo-halo" aria-hidden="true">
+            <div class="brand-mark">
+              <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+                <polyline points="16 17 21 12 16 7"/>
+                <line x1="21" y1="12" x2="9" y2="12"/>
+              </svg>
+            </div>
+          </div>
+          <p class="brand-kicker">End Session</p>
+          <h1 id="logout-heading" class="brand-title">Sign out of FNXVM</h1>
+          <p class="brand-subtitle">
+            Confirm below to revoke your active session cookie immediately on the server.
+          </p>
+        </header>
+
+        <form class="login-form" method="post" action="/auth/logout">
+          <button type="submit" class="submit-btn submit-btn-danger">
+            <span class="submit-label">Sign out now</span>
+          </button>
+          <a class="cancel-link" href="/">Return to VM console</a>
+        </form>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div><strong>FNXVM Container Hypervisor</strong></div>
+      <div>Built-in Rust Argon2id Authentication Gate</div>
+    </footer>
+  </div>
+</body>
+</html>

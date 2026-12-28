@@ -75,8 +75,12 @@ removeCpuArgument() {
 
 configureKvmCpuModel() {
 
-  CPU_FEATURES="kvm=on,l3-cache=on"
-  enabled "$VM" && CPU_FEATURES+=",+hypervisor"
+  if [ "${FNXVM_VFIO_HIDE_KVM:-N}" = "Y" ]; then
+    CPU_FEATURES="kvm=off,l3-cache=on"
+  else
+    CPU_FEATURES="kvm=on,l3-cache=on"
+    enabled "$VM" && CPU_FEATURES+=",+hypervisor"
+  fi
 
   if enabled "${VIRTGPU_GUEST_PAT:-}"; then
     KVM_OPTS=" -accel kvm,honor-guest-pat=on -global kvm-pit.lost_tick_policy=discard"
@@ -157,6 +161,10 @@ configureHyperVFeatures() {
       fi
     fi
 
+  fi
+
+  if [ "${FNXVM_VFIO_HIDE_KVM:-N}" = "Y" ]; then
+    HV_FEATURES+=",hv_vendor_id=fnxvm"
   fi
 
   appendCpuFeature "$HV_FEATURES"

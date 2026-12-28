@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
 # FNXVM container healthcheck.
 # Verifies that the web viewer (nginx internal loopback health endpoint,
-# configured WEB_PORT, and websocketd status socket) or VNC server (when WEB=N)
-# is actively serving, and that QEMU stays alive once booted.
+# built-in Rust Argon2id auth gate when active, configured WEB_PORT, and
+# websocketd status socket) or VNC server (when WEB=N) is actively serving,
+# and that QEMU stays alive once booted.
 # Maintainer: Daniel G. Cosenza from FNX Labs
 set -euo pipefail
 
 WEB_PORT="${WEB_PORT:-8006}"
 VNC_PORT="${VNC_PORT:-5900}"
 WEB="${WEB:-Y}"
-WEB_AUTH="${WEB_AUTH:-Y}"
+WEB_AUTH="${WEB_AUTH:-gate}"
 WEB_TLS="${WEB_TLS:-N}"
 QEMU_DIR="/run/shm"
 HEALTH_SOCK="${QEMU_DIR}/nginx-health.sock"
+AUTH_GATE_SOCK="${QEMU_DIR}/auth-gate.sock"
+AUTH_MODE_FILE="${QEMU_DIR}/web-auth-mode"
 
 # Fail immediately when the container is shutting down.
 if [ -f "${QEMU_DIR}/qemu.end" ]; then
@@ -31,6 +34,18 @@ is_tls_enabled() {
   case "${1,,}" in
     y|yes|true|1|on|enable|enabled|selfsigned|auto) return 0 ;;
     *) return 1 ;;
+  esac
+}
+
+resolve_auth_mode() {
+  if [ -r "$AUTH_MODE_FILE" ]; then
+    tr -d '[:space:]' < "$AUTH_MODE_FILE"
+    return 0
+  fi
+  case "${WEB_AUTH,,}" in
+    ""|y|yes|true|1|on|enable|enabled|gate|argon2) echo "gate" ;;
+    basic|htpasswd) echo "basic" ;;
+    *) echo "off" ;;
   esac
 }
 
@@ -53,25 +68,40 @@ else
     exit 1
   fi
 
-  # 2. Probe configured WEB_PORT and verify expected status (401 when auth is on, 200 when disabled).
+  auth_mode="$(resolve_auth_mode)"
+
+  # 2. When Argon2id auth gate is active, verify its Unix socket healthz.
+  if [ "$auth_mode" = "gate" ]; then
+    if [ ! -S "$AUTH_GATE_SOCK" ]; then
+      echo "Auth gate socket ${AUTH_GATE_SOCK} is missing" >&2
+      exit 1
+    fi
+    gate_body="$(curl -fsS --max-time 4 --unix-socket "$AUTH_GATE_SOCK" http://localhost/_fnxvm_auth/healthz 2>/dev/null || true)"
+    if [ "$gate_body" != "ok" ]; then
+      echo "Auth gate internal health endpoint failed" >&2
+      exit 1
+    fi
+  fi
+
+  # 3. Probe configured WEB_PORT and verify expected status (401 when auth is on, 200 when disabled).
   if is_tls_enabled "$WEB_TLS"; then
     code="$(curl -ksS --max-time 4 -o /dev/null -w '%{http_code}' "https://127.0.0.1:${WEB_PORT}/" || echo "000")"
   else
     code="$(curl -sS --max-time 4 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${WEB_PORT}/" || echo "000")"
   fi
-  if is_disabled "$WEB_AUTH"; then
+  if [ "$auth_mode" = "off" ]; then
     if [ "$code" != "200" ]; then
       echo "Web viewer on port ${WEB_PORT} returned HTTP ${code} (expected 200)" >&2
       exit 1
     fi
   else
     if [ "$code" != "401" ]; then
-      echo "Web viewer on port ${WEB_PORT} returned HTTP ${code} (expected 401 with WEB_AUTH enabled)" >&2
+      echo "Web viewer on port ${WEB_PORT} returned HTTP ${code} (expected 401 with WEB_AUTH=${auth_mode})" >&2
       exit 1
     fi
   fi
 
-  # 3. Verify websocketd status socket is active.
+  # 4. Verify websocketd status socket is active.
   if [ ! -S "${QEMU_DIR}/status-ws.sock" ]; then
     echo "Status websocket socket is missing" >&2
     exit 1

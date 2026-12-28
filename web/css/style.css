@@ -11,6 +11,31 @@ body {
 	text-shadow: 1px 1px 1px rgba(0, 0, 0, 0.25);
 }
 
+.fnxvm-signout-btn {
+	position: fixed;
+	top: 16px;
+	right: 16px;
+	padding: 8px 14px;
+	border-radius: 8px;
+	border: 1px solid rgba(255, 255, 255, 0.35);
+	background: rgba(11, 16, 32, 0.55);
+	color: #ffffff;
+	font-family: inherit;
+	font-size: 13px;
+	font-weight: 600;
+	cursor: pointer;
+	backdrop-filter: blur(6px);
+}
+
+.fnxvm-signout-btn:hover {
+	background: rgba(185, 28, 28, 0.85);
+	border-color: rgba(254, 202, 202, 0.7);
+}
+
+.fnxvm-signout-btn[hidden] {
+	display: none;
+}
+
 #content {
 	text-align: center;
 	padding: 20px;

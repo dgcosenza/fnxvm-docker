@@ -3,11 +3,11 @@
   "upstream_name": "FNXVM (dockur/windows + qemus/qemu on Debian 13)",
   "upstream_license": "MIT",
   "packaging_license": "MIT",
-  "upstream_version": "6.06.6",
+  "upstream_version": "6.06.7",
   "windows_version": "6.06",
   "qemu_version": "7.50",
   "upstream_commit": "",
-  "changelog_version": "6.06.6",
+  "changelog_version": "6.06.7",
   "architectures": [
     "linux/amd64",
     "linux/arm64"
@@ -36,9 +36,9 @@
   "base_digest": "sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979",
   "debian_version": "13.8",
   "build_date": "2026-12-29",
-  "built_at_utc": "2026-12-29T00:36:09Z",
-  "image_digest": "dgcosenza/fnxvm@sha256:95c760f31cd678b711768578f2e7a501c6c2e553811d92461fd2b3e6a7ef605d",
-  "ghcr_digest": "ghcr.io/dgcosenza/fnxvm@sha256:95c760f31cd678b711768578f2e7a501c6c2e553811d92461fd2b3e6a7ef605d",
+  "built_at_utc": "2026-12-29T03:38:09Z",
+  "image_digest": "dgcosenza/fnxvm@sha256:e459d51ccbf40b2372e81f696f2c3a6934ee69a9d827c92569ffde2270ae584e",
+  "ghcr_digest": "ghcr.io/dgcosenza/fnxvm@sha256:e459d51ccbf40b2372e81f696f2c3a6934ee69a9d827c92569ffde2270ae584e",
   "fixable_all": 0,
   "fixable_critical_high": 0,
   "unfixed_cves": [

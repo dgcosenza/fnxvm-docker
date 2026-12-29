@@ -213,9 +213,9 @@ Probes nginx's internal Unix socket (`/run/shm/nginx-health.sock` -> `/healthz`)
 | Architectures | `linux/amd64, linux/arm64` |
 | Uncompressed size (per arch) | `amd64: 269.3 MB, arm64: 1192.6 MB` |
 | Last verified build (UTC) | `2026-12-29` |
-| Published multi-arch digest | `dgcosenza/fnxvm@sha256:e459d51ccbf40b2372e81f696f2c3a6934ee69a9d827c92569ffde2270ae584e` |
-| GHCR mirror | `ghcr.io/dgcosenza/fnxvm@sha256:e459d51ccbf40b2372e81f696f2c3a6934ee69a9d827c92569ffde2270ae584e` |
-| GitLab mirror | `registry.gitlab.com/dgcosenza/containers/fnxvm@sha256:e459d51ccbf40b2372e81f696f2c3a6934ee69a9d827c92569ffde2270ae584e` |
+| Published multi-arch digest | `dgcosenza/fnxvm@sha256:f5ebffa0246032fc6d4a4537b7226713575658883a7466b21d12ce9dc743d204` |
+| GHCR mirror | `ghcr.io/dgcosenza/fnxvm@sha256:f5ebffa0246032fc6d4a4537b7226713575658883a7466b21d12ce9dc743d204` |
+| GitLab mirror | `registry.gitlab.com/dgcosenza/containers/fnxvm@sha256:f5ebffa0246032fc6d4a4537b7226713575658883a7466b21d12ce9dc743d204` |
 | Supply chain | Cosign OIDC signed + SPDX & CycloneDX SBOM attestations + SLSA Build L3 provenance |
 | Security gate (Trivy + Grype on SBOM) | **0 fixable findings of any severity** (87 upstream-unfixed) |
 

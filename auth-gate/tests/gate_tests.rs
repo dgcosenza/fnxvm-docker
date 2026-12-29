@@ -126,6 +126,12 @@ fn open_redirect_and_auth_loop_paths_are_rejected() {
     assert_eq!(validate_next_path(None), "/");
     assert_eq!(validate_next_path(Some("")), "/");
     assert_eq!(validate_next_path(Some("//evil.example/x")), "/");
+    assert_eq!(validate_next_path(Some("/a/..//evil.example")), "/");
+    assert_eq!(
+        validate_next_path(Some("/a/b/../../..//evil.example/x")),
+        "/"
+    );
+    assert_eq!(validate_next_path(Some("/./..//evil.example")), "/");
     assert_eq!(validate_next_path(Some("https://evil.example/")), "/");
     assert_eq!(validate_next_path(Some("/\\evil.example")), "/");
     assert_eq!(validate_next_path(Some("/auth/login")), "/");
@@ -611,4 +617,246 @@ async fn logout_cookie_scope_and_trusted_proxy_https_detection() {
     assert!(!plain_sec);
     assert_eq!(host_age, 0);
     assert!(host_sec);
+}
+
+#[tokio::test]
+async fn cswsh_origin_check_https_csrf_scheme_rightmost_xff_and_concurrent_toctou() {
+    // 1. Rightmost XFF prevents leftmost spoofing rate-limit bypass
+    let proxy_fx = setup(true, false);
+    for i in 1..=5 {
+        let res = proxy_fx
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/auth/login")
+                    .header("host", "vm.example.test")
+                    .header("origin", "https://vm.example.test")
+                    .header("sec-fetch-site", "same-origin")
+                    .header("x-forwarded-proto", "https")
+                    .header("x-forwarded-for", format!("198.51.100.{i}, 203.0.113.55"))
+                    .header("accept", "application/json")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"username":"fnxvm","password":"wrong"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    }
+    let xff_limited = proxy_fx
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/auth/login")
+                .header("host", "vm.example.test")
+                .header("origin", "https://vm.example.test")
+                .header("sec-fetch-site", "same-origin")
+                .header("x-forwarded-proto", "https")
+                .header("x-forwarded-for", "198.51.100.99, 203.0.113.55")
+                .header("accept", "application/json")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"username":"fnxvm","password":"wrong"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(xff_limited.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // 2. HTTPS request rejects http:// Origin in CSRF check (cross-scheme CSRF)
+    let cross_scheme = proxy_fx
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/auth/login")
+                .header("host", "vm.example.test")
+                .header("origin", "http://vm.example.test")
+                .header("sec-fetch-site", "same-origin")
+                .header("x-forwarded-proto", "https")
+                .header("x-forwarded-for", "192.0.2.10")
+                .header("accept", "application/json")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::to_string(&json!({
+                        "username": proxy_fx.user,
+                        "password": proxy_fx.password,
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cross_scheme.status(), StatusCode::FORBIDDEN);
+
+    // 3. WebSocket CSWSH protection on /_fnxvm_auth/verify
+    let login_res = proxy_fx
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/auth/login")
+                .header("host", "vm.example.test")
+                .header("origin", "https://vm.example.test")
+                .header("sec-fetch-site", "same-origin")
+                .header("x-forwarded-proto", "https")
+                .header("x-forwarded-for", "192.0.2.11")
+                .header("accept", "application/json")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::to_string(&json!({
+                        "username": proxy_fx.user,
+                        "password": proxy_fx.password,
+                    }))
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login_res.status(), StatusCode::OK);
+    let (tok, _, _) = extract_cookie(&login_res, SECURE_COOKIE_NAME).unwrap();
+
+    // Cross-origin WS upgrade -> 403
+    let ws_evil = proxy_fx
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/_fnxvm_auth/verify")
+                .header("host", "vm.example.test")
+                .header("x-forwarded-proto", "https")
+                .header("upgrade", "websocket")
+                .header("origin", "https://evil.example")
+                .header("cookie", format!("{SECURE_COOKIE_NAME}={tok}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ws_evil.status(), StatusCode::FORBIDDEN);
+
+    // Sibling subdomain (Sec-Fetch-Site: same-site) WS upgrade -> 403
+    let ws_sibling = proxy_fx
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/_fnxvm_auth/verify")
+                .header("host", "vm.example.test")
+                .header("x-forwarded-proto", "https")
+                .header("upgrade", "websocket")
+                .header("sec-fetch-site", "same-site")
+                .header("cookie", format!("{SECURE_COOKIE_NAME}={tok}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ws_sibling.status(), StatusCode::FORBIDDEN);
+
+    // HTTP Origin on HTTPS WS upgrade -> 403
+    let ws_downgrade = proxy_fx
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/_fnxvm_auth/verify")
+                .header("host", "vm.example.test")
+                .header("x-forwarded-proto", "https")
+                .header("upgrade", "websocket")
+                .header("origin", "http://vm.example.test")
+                .header("cookie", format!("{SECURE_COOKIE_NAME}={tok}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ws_downgrade.status(), StatusCode::FORBIDDEN);
+
+    // Valid same-origin HTTPS WS upgrade -> 200
+    let ws_ok = proxy_fx
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/_fnxvm_auth/verify")
+                .header("host", "vm.example.test")
+                .header("x-forwarded-proto", "https")
+                .header("upgrade", "websocket")
+                .header("origin", "https://vm.example.test")
+                .header("sec-fetch-site", "same-origin")
+                .header("cookie", format!("{SECURE_COOKIE_NAME}={tok}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ws_ok.status(), StatusCode::OK);
+
+    // Headerless non-browser WS client -> 200
+    let ws_cli = proxy_fx
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/_fnxvm_auth/verify")
+                .header("host", "vm.example.test")
+                .header("x-forwarded-proto", "https")
+                .header("upgrade", "websocket")
+                .header("cookie", format!("{SECURE_COOKIE_NAME}={tok}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ws_cli.status(), StatusCode::OK);
+
+    // 4. Concurrent login burst cannot bypass rate_limit_max (TOCTOU protection)
+    let burst_fx = setup(false, false);
+    let mut handles = Vec::new();
+    for _ in 0..12 {
+        let app = burst_fx.app.clone();
+        handles.push(tokio::spawn(async move {
+            app.oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/auth/login")
+                    .header("host", "127.0.0.1:8006")
+                    .header("origin", "http://127.0.0.1:8006")
+                    .header("sec-fetch-site", "same-origin")
+                    .header("x-real-ip", "192.0.2.88")
+                    .header("accept", "application/json")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"username":"fnxvm","password":"wrong"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status()
+        }));
+    }
+    let mut count_401 = 0usize;
+    let mut count_429 = 0usize;
+    for h in handles {
+        match h.await.unwrap() {
+            StatusCode::UNAUTHORIZED => count_401 += 1,
+            StatusCode::TOO_MANY_REQUESTS => count_429 += 1,
+            other => panic!("unexpected status during concurrent burst: {other}"),
+        }
+    }
+    assert!(
+        count_401 <= 5,
+        "expected at most 5 verified failures in burst, got {count_401}"
+    );
+    assert!(
+        count_429 >= 7,
+        "expected at least 7 throttled requests in burst, got {count_429}"
+    );
 }

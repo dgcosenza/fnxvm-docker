@@ -187,6 +187,8 @@ impl GateConfig {
 
     /// Resolves client IP: honors CF-Connecting-IP / X-Forwarded-For ONLY when trust_proxy=true,
     /// otherwise uses the Nginx-injected X-Real-IP ($remote_addr) peer address.
+    /// Uses the rightmost valid X-Forwarded-For entry appended by the trusted proxy to prevent
+    /// client-side spoofing of leftmost XFF values.
     pub fn extract_client_ip(&self, headers: &HeaderMap) -> String {
         if self.trust_proxy {
             if let Some(cf) = headers
@@ -198,7 +200,7 @@ impl GateConfig {
                 return rate_limit_key(cf);
             }
             if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-                for candidate in xff.split(',') {
+                for candidate in xff.split(',').rev() {
                     if let Ok(ip) = candidate.trim().parse::<IpAddr>() {
                         return rate_limit_key(ip);
                     }
@@ -240,6 +242,7 @@ impl GateConfig {
         if allowed_hosts.is_empty() {
             return false;
         }
+        let require_https = self.is_https(headers);
 
         let origin = headers
             .get(header::ORIGIN)
@@ -257,24 +260,74 @@ impl GateConfig {
         }
 
         if let Some(orig) = origin {
-            let Some(orig_host) = extract_normalized_url_host(orig) else {
+            let Some((orig_scheme, orig_host)) = extract_normalized_url_origin(orig) else {
                 return false;
             };
+            if require_https && orig_scheme != "https" {
+                return false;
+            }
             if !allowed_hosts.iter().any(|h| h == &orig_host) {
                 return false;
             }
         }
 
         if let Some(ref_val) = referer {
-            let Some(ref_host) = extract_normalized_url_host(ref_val) else {
+            let Some((ref_scheme, ref_host)) = extract_normalized_url_origin(ref_val) else {
                 return false;
             };
+            if require_https && ref_scheme != "https" {
+                return false;
+            }
             if !allowed_hosts.iter().any(|h| h == &ref_host) {
                 return false;
             }
         }
 
         true
+    }
+
+    /// Cross-Site WebSocket Hijacking (CSWSH) origin validation for WebSocket upgrades.
+    /// Rejects cross-site / sibling-subdomain Sec-Fetch-Site and mismatched Origin headers
+    /// while permitting non-browser clients that send neither header.
+    pub fn check_ws_origin(&self, headers: &HeaderMap) -> bool {
+        if let Some(sfs) = headers
+            .get("sec-fetch-site")
+            .and_then(|v| v.to_str().ok())
+            .map(|s| {
+                s.split(',')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase()
+            })
+            .filter(|s| !s.is_empty())
+            && sfs != "same-origin"
+            && sfs != "none"
+        {
+            return false;
+        }
+
+        let origin = headers
+            .get(header::ORIGIN)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        let Some(orig) = origin else {
+            return true;
+        };
+
+        let allowed_hosts = self.allowed_request_hosts(headers);
+        if allowed_hosts.is_empty() {
+            return false;
+        }
+        let Some((orig_scheme, orig_host)) = extract_normalized_url_origin(orig) else {
+            return false;
+        };
+        if self.is_https(headers) && orig_scheme != "https" {
+            return false;
+        }
+        allowed_hosts.iter().any(|h| h == &orig_host)
     }
 
     fn allowed_request_hosts(&self, headers: &HeaderMap) -> Vec<String> {
@@ -455,7 +508,7 @@ fn normalize_host_header(raw: &str) -> Option<String> {
     Some(normalized.to_string())
 }
 
-fn extract_normalized_url_host(raw: &str) -> Option<String> {
+fn extract_normalized_url_origin(raw: &str) -> Option<(String, String)> {
     if raw.eq_ignore_ascii_case("null") {
         return None;
     }
@@ -469,7 +522,7 @@ fn extract_normalized_url_host(raw: &str) -> Option<String> {
         ("https", Some(443)) | ("http", Some(80)) | (_, None) => host,
         (_, Some(p)) => format!("{host}:{p}"),
     };
-    Some(authority)
+    Some((scheme.to_string(), authority))
 }
 
 /// Computes the rate-limit key for a client IP: exact IPv4 address (unwrapping IPv4-mapped IPv6)
@@ -513,6 +566,9 @@ pub fn validate_next_path(raw: Option<&str>) -> String {
         return "/".to_string();
     }
     let path = parsed.path();
+    if !path.starts_with('/') || path.starts_with("//") || path.contains('\\') {
+        return "/".to_string();
+    }
     let lower = path.to_ascii_lowercase();
     if lower == "/auth"
         || lower.starts_with("/auth/")

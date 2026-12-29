@@ -84,14 +84,22 @@ impl StateDb {
         tx.commit()
     }
 
-    pub fn check_rate_limit(&self, ip_key: &str, now: i64) -> rusqlite::Result<Option<i64>> {
+    pub fn count_recent_failures(
+        &self,
+        ip_key: &str,
+        now: i64,
+    ) -> rusqlite::Result<(i64, Option<i64>)> {
         let conn = self.conn.lock().expect("state db mutex poisoned");
         let cutoff = now.saturating_sub(self.rate_limit_window_secs);
-        let (count, oldest): (i64, Option<i64>) = conn.query_row(
+        conn.query_row(
             "SELECT COUNT(*), MIN(ts) FROM rate_limits WHERE ip = ?1 AND ts > ?2",
             params![ip_key, cutoff],
             |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
+        )
+    }
+
+    pub fn check_rate_limit(&self, ip_key: &str, now: i64) -> rusqlite::Result<Option<i64>> {
+        let (count, oldest) = self.count_recent_failures(ip_key, now)?;
         if count >= self.rate_limit_max {
             let oldest_ts = oldest.unwrap_or(now);
             let retry_after = (oldest_ts + self.rate_limit_window_secs - now)

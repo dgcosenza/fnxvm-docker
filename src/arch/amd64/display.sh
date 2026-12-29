@@ -176,8 +176,8 @@ fi
 gpuNodeUsable() {
 
   local node="$1"
+  [[ "$node" =~ ^/dev/dri/renderD[0-9]{3}$ ]] || return 1
   local render_name="${node##*/}"
-  [[ "$render_name" =~ ^renderD[0-9]{3}$ ]] || return 1
 
   local render_number="${render_name#renderD}"
   (( 10#$render_number >= 128 )) || return 1
@@ -336,7 +336,11 @@ VGA_ARG+=" ${VGA}"
 
 # QEMU accepts a VNC display number rather than a TCP port,
 # so translate the configured port back to its :N display index.
-port=$(( VNC_PORT - 5900 ))
+if [[ ! "$VNC_PORT" =~ ^[0-9]+$ ]] || (( 10#$VNC_PORT < 5900 || 10#$VNC_PORT > 65535 )); then
+  error "Invalid VNC_PORT '${VNC_PORT}'. Expected an integer between 5900 and 65535."
+  exit 2
+fi
+port=$(( 10#$VNC_PORT - 5900 ))
 
 LOSSY_OPT=""
 enabled "$LOSSY" && LOSSY_OPT=",lossy=on"
@@ -346,6 +350,11 @@ enabled "$LOSSY" && LOSSY_OPT=",lossy=on"
 
 SPICE_OPTS=""
 if enabled "$SPICE"; then
+  if [[ ! "$SPICE_PORT" =~ ^[0-9]+$ ]] || (( 10#$SPICE_PORT < 1 || 10#$SPICE_PORT > 65535 )); then
+    error "Invalid SPICE_PORT '${SPICE_PORT}'. Expected an integer between 1 and 65535."
+    exit 2
+  fi
+  SPICE_PORT="$(( 10#$SPICE_PORT ))"
   if compgen -G '/usr/lib/*/qemu/ui-spice-core.so' >/dev/null 2>&1 || \
      "$QEMU_BIN" -spice help >/dev/null 2>&1; then
     SPICE_GL_OPT=""

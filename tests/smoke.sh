@@ -75,7 +75,7 @@ wait_healthy() {
 wait_qemu_ready() {
   local cname="$1"
   for _ in $(seq 1 40); do
-    if docker exec "$cname" sh -c '[ -s /run/shm/qemu.pid ] && [ -S /run/shm/qmp.sock ] && [ -f /run/shm/vnc-auth.ready ] && [ ! -e /run/shm/.vnc-password ] && nc -z 127.0.0.1 5900' >/dev/null 2>&1; then
+    if docker exec "$cname" sh -c '[ -s /run/shm/qemu.pid ] && [ -S /run/shm/qmp.sock ] && [ -f /run/shm/vnc-auth.ready ] && [ ! -e /run/shm/.vnc-password ] && [ ! -e /run/fnxvm-secrets/.vnc-password ] && nc -z 127.0.0.1 5900' >/dev/null 2>&1; then
       return 0
     fi
     sleep 1
@@ -90,11 +90,13 @@ check_ws_upgrade() {
   local auth_header="$2"
   local expected_code="$3"
   local use_tls="${4:-0}"
-  python3 - "$port" "$auth_header" "$expected_code" "$use_tls" <<'PY'
+  local extra_header="${5:-}"
+  python3 - "$port" "$auth_header" "$expected_code" "$use_tls" "$extra_header" <<'PY'
 import base64, os, socket, ssl, sys
 port = int(sys.argv[1])
 auth_hdr, expected = sys.argv[2], sys.argv[3]
 use_tls = sys.argv[4] == "1"
+extra_hdr = sys.argv[5]
 ws_nonce = base64.b64encode(os.urandom(16)).decode()
 headers = [
     "GET /websockify HTTP/1.1",
@@ -106,6 +108,8 @@ headers = [
 ]
 if auth_hdr:
     headers.append(auth_hdr)
+if extra_hdr:
+    headers.append(extra_hdr)
 req = ("\r\n".join(headers) + "\r\n\r\n").encode()
 raw = socket.create_connection(("127.0.0.1", port), timeout=5)
 if use_tls:
@@ -310,7 +314,17 @@ grep -qi '<html' "${TMPDIR_SMOKE}/web.html" || { echo "web viewer response is no
 
 check_ws_upgrade "$WEB_PORT_1" "" "401"
 check_ws_upgrade "$WEB_PORT_1" "Cookie: fnxvm_session=forged" "401"
+check_ws_upgrade "$WEB_PORT_1" "Cookie: fnxvm_session=${SESS_TOK_1}" "403" "0" "Origin: https://evil.example"
 check_ws_upgrade "$WEB_PORT_1" "Cookie: fnxvm_session=${SESS_TOK_1}" "101"
+
+# Verify nginx never serves /run/shm runtime files, dotfiles, or directory listings
+for blocked_path in "/.vnc-password" "/qemu.pid" "/status.cmd" "/web-auth-mode" "/app/"; do
+  blocked_code="$(curl -sS -H "Cookie: fnxvm_session=${SESS_TOK_1}" -o /dev/null -w '%{http_code}' "http://127.0.0.1:${WEB_PORT_1}${blocked_path}")"
+  if [ "$blocked_code" != "403" ] && [ "$blocked_code" != "404" ]; then
+    echo "ERROR: expected 403/404 for ${blocked_path}, got HTTP ${blocked_code}" >&2
+    exit 1
+  fi
+done
 
 # Logout revokes session immediately
 c_out="$(curl -sS -o /dev/null -w '%{http_code}' \

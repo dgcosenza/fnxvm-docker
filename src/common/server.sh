@@ -45,7 +45,8 @@ AUTH_GUARD_CONF="/etc/nginx/fnxvm-auth-guard.conf"
 AUTH_ROUTES_CONF="/etc/nginx/fnxvm-auth-routes.conf"
 TLS_CERT_RUNTIME="/etc/nginx/fnxvm-tls.crt"
 TLS_KEY_RUNTIME="/etc/nginx/fnxvm-tls.key"
-VNC_PASSWORD_TMP="${QEMU_DIR}/.vnc-password"
+FNXVM_SECRET_DIR="/run/fnxvm-secrets"
+VNC_PASSWORD_TMP="${FNXVM_SECRET_DIR}/.vnc-password"
 HEALTH_SOCKET="${QEMU_DIR}/nginx-health.sock"
 AUTH_GATE_SOCKET="${QEMU_DIR}/auth-gate.sock"
 AUTH_MODE_FILE="${QEMU_DIR}/web-auth-mode"
@@ -245,7 +246,20 @@ configureWebTls() {
     info "Web UI TLS (HTTPS/WSS) enabled on port ${WEB_PORT} using persisted self-signed certificate (${TLS_CERT_PERSIST})."
   else
     local san="DNS:localhost,IP:127.0.0.1"
-    [ -n "$WEB_TLS_SAN" ] && san="${san},${WEB_TLS_SAN}"
+    if [ -n "$WEB_TLS_SAN" ]; then
+      local -a san_items=()
+      local san_entry
+      IFS=',' read -r -a san_items <<< "$WEB_TLS_SAN"
+      for san_entry in "${san_items[@]}"; do
+        san_entry="$(strip "$san_entry")"
+        [ -n "$san_entry" ] || continue
+        if [[ ! "$san_entry" =~ ^(DNS:[A-Za-z0-9._*-]+|IP:[0-9a-fA-F:.]+)$ ]]; then
+          error "Invalid WEB_TLS_SAN entry '${san_entry}'. Expected comma-separated DNS:<host> or IP:<addr>."
+          exit 2
+        fi
+        san="${san},${san_entry}"
+      done
+    fi
     local tmp_cert="${TLS_CERT_PERSIST}.tmp.$$"
     local tmp_key="${TLS_KEY_PERSIST}.tmp.$$"
 
@@ -334,6 +348,7 @@ location = /_fnxvm_auth/verify {
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Original-URI $request_uri;
     proxy_set_header X-Original-Method $request_method;
+    proxy_set_header Upgrade $http_upgrade;
 }
 
 location @fnxvm_auth_unauth {
@@ -599,8 +614,8 @@ configureAuthentication() {
     return 0
   fi
 
-  if [[ "$WEB_USER" == *:* || "$WEB_USER" == *$'\n'* || "$WEB_USER" == *"'"* ]]; then
-    error "WEB_USER must not contain colons, quotes, or newlines."
+  if [[ "$WEB_USER" =~ [:\'\"=[:space:]] || "$WEB_USER" == *$'\n'* || "$WEB_USER" == *$'\r'* ]]; then
+    error "WEB_USER must not contain colons, quotes, equals signs, or whitespace."
     exit 2
   fi
 
@@ -643,6 +658,11 @@ configureVncPassword() {
     warn "VNC RFB protocol supports at most 8 characters; using the first 8 characters of VNC password."
     vnc_pw="${vnc_pw:0:8}"
   fi
+
+  mkdir -p "$FNXVM_SECRET_DIR" && chmod 0700 "$FNXVM_SECRET_DIR" || {
+    error "Failed to create secret staging directory ${FNXVM_SECRET_DIR}!"
+    return 1
+  }
 
   writeHtpasswdAtomic "$VNC_PASSWORD_TMP" "$vnc_pw" || {
     error "Failed to stage ephemeral VNC password!"
@@ -926,7 +946,19 @@ prepareWebFiles() {
   return 0
 }
 
-validateVncPort() {
+validatePorts() {
+
+  if [[ ! "$WEB_PORT" =~ ^[0-9]+$ ]] || (( 10#$WEB_PORT < 1 || 10#$WEB_PORT > 65535 )); then
+    error "Invalid WEB_PORT '${WEB_PORT}'. Expected an integer between 1 and 65535."
+    exit 2
+  fi
+  WEB_PORT="$(( 10#$WEB_PORT ))"
+
+  if [[ ! "$VNC_PORT" =~ ^[0-9]+$ ]] || (( 10#$VNC_PORT > 65535 )); then
+    error "Invalid VNC_PORT '${VNC_PORT}'. Expected an integer between 5900 and 65535."
+    exit 2
+  fi
+  VNC_PORT="$(( 10#$VNC_PORT ))"
 
   if (( VNC_PORT < 5900 )); then
     warn "VNC port cannot be set lower than 5900, ignoring value $VNC_PORT."
@@ -936,7 +968,7 @@ validateVncPort() {
   return 0
 }
 
-validateVncPort
+validatePorts
 prepareWebFiles
 
 html "Starting $APP for $ENGINE"

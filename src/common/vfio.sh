@@ -40,8 +40,8 @@ vfioNormalizeBdf() {
 vfioValidateRomfile() {
   local path="$1"
   [ -n "$path" ] || return 0
-  if [[ "$path" == *,* || "$path" == *$'\n'* || "$path" == *$'\r'* || "$path" == *[[:space:]]* ]]; then
-    error "Invalid VFIO_ROMFILE '${path}': path must not contain commas or whitespace."
+  if [[ ! "$path" =~ ^/[A-Za-z0-9._/@+-]+$ ]] || [[ "$path" == *"/../"* || "$path" == *"/.." ]]; then
+    error "Invalid VFIO_ROMFILE '${path}': expected an absolute path without traversal, commas, or whitespace."
     return 1
   fi
   if [ "${VFIO_SKIP_HOST_CHECK:-N}" != "Y" ]; then

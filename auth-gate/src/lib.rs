@@ -23,7 +23,7 @@ use db::StateDb;
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use ui::{FAVICON_SVG, LOGIN_JS, SIGNOUT_JS, UiAssets};
 
 const MAX_LOGIN_BODY_BYTES: usize = 16 * 1024;
@@ -36,6 +36,26 @@ pub struct AppState {
     pub db: StateDb,
     pub argon2: Argon2Gate,
     pub ui: UiAssets,
+    in_flight_logins: Mutex<HashMap<String, i64>>,
+}
+
+struct InFlightLoginGuard {
+    state: Arc<AppState>,
+    ip_key: String,
+}
+
+impl Drop for InFlightLoginGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.state.in_flight_logins.lock()
+            && let Some(count) = map.get_mut(&self.ip_key)
+        {
+            if *count <= 1 {
+                map.remove(&self.ip_key);
+            } else {
+                *count -= 1;
+            }
+        }
+    }
 }
 
 impl AppState {
@@ -54,7 +74,32 @@ impl AppState {
             db,
             argon2,
             ui,
+            in_flight_logins: Mutex::new(HashMap::new()),
         })
+    }
+
+    fn try_reserve_login_slot(
+        self: &Arc<Self>,
+        ip_key: &str,
+        now: i64,
+    ) -> rusqlite::Result<Result<InFlightLoginGuard, i64>> {
+        let mut in_flight = self
+            .in_flight_logins
+            .lock()
+            .expect("in_flight_logins mutex poisoned");
+        let (db_count, oldest) = self.db.count_recent_failures(ip_key, now)?;
+        let active = *in_flight.get(ip_key).unwrap_or(&0);
+        if db_count.saturating_add(active) >= self.config.rate_limit_max {
+            let oldest_ts = oldest.unwrap_or(now);
+            let retry_after = (oldest_ts + self.config.rate_limit_window_secs - now)
+                .clamp(1, self.config.rate_limit_window_secs);
+            return Ok(Err(retry_after));
+        }
+        *in_flight.entry(ip_key.to_string()).or_insert(0) += 1;
+        Ok(Ok(InFlightLoginGuard {
+            state: Arc::clone(self),
+            ip_key: ip_key.to_string(),
+        }))
     }
 }
 
@@ -254,6 +299,15 @@ async fn handle_healthz(State(state): State<Arc<AppState>>) -> Response {
 }
 
 async fn handle_verify(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let upgrade = headers
+        .get(header::UPGRADE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    if upgrade.contains("websocket") && !state.config.check_ws_origin(&headers) {
+        return empty_status(StatusCode::FORBIDDEN);
+    }
+
     let now = now_unix_secs();
     match verify_request_session(&state, &headers, now) {
         Ok(Some(payload)) => {
@@ -448,8 +502,9 @@ async fn handle_login_submit(
     let ip_key = state.config.extract_client_ip(&headers);
     let now = now_unix_secs();
 
-    match state.db.check_rate_limit(&ip_key, now) {
-        Ok(Some(retry_after)) => {
+    let _in_flight_guard = match state.try_reserve_login_slot(&ip_key, now) {
+        Ok(Ok(guard)) => guard,
+        Ok(Err(retry_after)) => {
             let msg = "Too many failed attempts. Please wait a few minutes before trying again.";
             let mut res = if wants_json(&headers) || !wants_html(&headers) {
                 json_response(
@@ -470,9 +525,8 @@ async fn handle_login_submit(
             }
             return res;
         }
-        Ok(None) => {}
         Err(_) => return empty_status(StatusCode::INTERNAL_SERVER_ERROR),
-    }
+    };
 
     let verified = match state
         .argon2
@@ -571,8 +625,18 @@ async fn handle_logout_submit(State(state): State<Arc<AppState>>, headers: Heade
     }
 
     let now = now_unix_secs();
-    if let Ok(Some(session)) = verify_request_session(&state, &headers, now) {
-        let _ = state.db.revoke_session(&session.jti, session.exp, now);
+    match verify_request_session(&state, &headers, now) {
+        Ok(Some(session)) => {
+            if state
+                .db
+                .revoke_session(&session.jti, session.exp, now)
+                .is_err()
+            {
+                return empty_status(StatusCode::INTERNAL_SERVER_ERROR);
+            }
+        }
+        Ok(None) => {}
+        Err(code) => return empty_status(code),
     }
 
     let redirect_loc = "/auth/login?logged_out=1";

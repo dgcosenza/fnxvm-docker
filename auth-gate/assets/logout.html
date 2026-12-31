@@ -3,53 +3,91 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sign out - FNXVM</title>
-  <meta name="description" content="Sign out and revoke your active FNXVM session.">
-  <meta name="theme-color" content="#0b1020">
+  <meta name="color-scheme" content="light dark">
+  <script src="/auth/assets/theme-init.js"></script>
+  <title>Sign out - FnxVM</title>
+  <meta name="description" content="Sign out and revoke your active FnxVM session.">
+  <meta name="robots" content="noindex, nofollow">
   <link rel="icon" type="image/svg+xml" href="/auth/assets/favicon.svg">
-  <style><!--INLINE_CSS--></style>
+  <link rel="stylesheet" href="/auth/assets/login.css">
 </head>
-<body>
-  <div class="page">
-    <main class="auth-wrap" aria-labelledby="logout-heading">
-      <div class="env-pill" role="status" aria-label="Session control">
-        <span class="status-dot" aria-hidden="true"></span>
-        <span class="env-tag">FNXVM</span>
-        <span class="env-sep" aria-hidden="true">&middot;</span>
-        <span>Session Control</span>
-      </div>
+<body class="mc-canvas mc-grid-bg">
+  <header class="mc-theme-header">
+    <button id="theme-toggle" type="button" class="mc-icon-btn" title="Toggle light or dark theme">
+      <span class="theme-opt-light">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"/>
+          <path d="M12 2v2"/><path d="M12 20v2"/>
+          <path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/>
+          <path d="M2 12h2"/><path d="M20 12h2"/>
+          <path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+        </svg>
+        <span class="visually-hidden">Switch to light theme</span>
+      </span>
+      <span class="theme-opt-dark">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+        </svg>
+        <span class="visually-hidden">Switch to dark theme</span>
+      </span>
+    </button>
+  </header>
 
-      <section class="login-card">
-        <header class="card-header">
-          <div class="logo-halo" aria-hidden="true">
-            <div class="brand-mark">
-              <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+  <div class="mc-orb mc-orb-cyan" aria-hidden="true"></div>
+  <div class="mc-orb mc-orb-indigo" aria-hidden="true"></div>
+
+  <div class="mc-page">
+    <main class="mc-main" aria-labelledby="logout-heading">
+      <div class="mc-brand-header">
+        <div class="mc-emblem-wrap" aria-hidden="true">
+          <div class="mc-emblem-frame">
+            <div class="mc-emblem-inner">
+              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
                 <polyline points="16 17 21 12 16 7"/>
                 <line x1="21" y1="12" x2="9" y2="12"/>
               </svg>
             </div>
           </div>
-          <p class="brand-kicker">End Session</p>
-          <h1 id="logout-heading" class="brand-title">Sign out of FNXVM</h1>
-          <p class="brand-subtitle">
-            Confirm below to revoke your active session cookie immediately on the server.
-          </p>
-        </header>
+        </div>
 
-        <form class="login-form" method="post" action="/auth/logout">
-          <button type="submit" class="submit-btn submit-btn-danger">
-            <span class="submit-label">Sign out now</span>
+        <h1 id="logout-heading" class="mc-title">Sign Out</h1>
+        <p class="mc-subtitle">
+          End your active FnxVM console session immediately on the server
+        </p>
+      </div>
+
+      <section class="mc-card">
+        <div class="mc-card-head">
+          <div>
+            <h2 id="logout-card-heading" class="mc-card-title">Confirm Session Revocation</h2>
+            <p class="mc-card-sub">
+              Your signed session cookie will be revoked immediately
+            </p>
+          </div>
+          <div class="mc-lock-badge" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="11" width="18" height="11" rx="2"/>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+            </svg>
+          </div>
+        </div>
+
+        <form class="mc-form-stack" method="post" action="/auth/logout" aria-labelledby="logout-card-heading">
+          <button type="submit" class="mc-btn-danger">
+            <span>Sign out now</span>
           </button>
-          <a class="cancel-link" href="/">Return to VM console</a>
+          <div class="mc-link-row">
+            <a class="mc-text-link" href="/">Return to VM console</a>
+            <a class="mc-text-link" href="/auth/security">Account security</a>
+          </div>
         </form>
       </section>
-    </main>
 
-    <footer class="footer">
-      <div><strong>FNXVM Container Hypervisor</strong></div>
-      <div>Built-in Rust Argon2id Authentication Gate</div>
-    </footer>
+      <p class="mc-footer">
+        FnxVM Container Hypervisor &middot; Built-in Rust Authentication Gate
+      </p>
+    </main>
   </div>
 </body>
 </html>

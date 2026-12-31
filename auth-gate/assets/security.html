@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="color-scheme" content="light dark">
+  <script src="/auth/assets/theme-init.js"></script>
+  <title>Account Security - FnxVM</title>
+  <link rel="icon" type="image/svg+xml" href="/auth/assets/favicon.svg">
+  <link rel="stylesheet" href="/auth/assets/login.css">
+  <script src="/auth/assets/security.js" defer></script>
+</head>
+<body class="mc-canvas mc-grid-bg" data-webauthn-available="<!--WEBAUTHN_AVAILABLE-->">
+  <div class="mc-orb mc-orb-cyan" aria-hidden="true"></div>
+  <div class="mc-orb mc-orb-indigo" aria-hidden="true"></div>
+
+  <header class="mc-topbar">
+    <div class="mc-topbar-inner">
+      <a class="mc-pill-btn" href="/">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+        <span>Back to Console</span>
+      </a>
+      <div class="mc-topbar-right">
+        <button id="theme-toggle" type="button" class="mc-icon-btn" title="Toggle light or dark theme">
+          <span class="theme-opt-light">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2"/><path d="M12 20v2"/>
+              <path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/>
+              <path d="M2 12h2"/><path d="M20 12h2"/>
+              <path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+            </svg>
+            <span class="visually-hidden">Switch to light theme</span>
+          </span>
+          <span class="theme-opt-dark">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+            </svg>
+            <span class="visually-hidden">Switch to dark theme</span>
+          </span>
+        </button>
+        <form class="mc-inline-form" method="post" action="/auth/logout">
+          <button type="submit" class="mc-pill-btn mc-pill-danger">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            <span>Sign out</span>
+          </button>
+        </form>
+      </div>
+    </div>
+  </header>
+
+  <main class="mc-sec-shell">
+    <div class="mc-brand-header mc-brand-compact">
+      <div class="mc-emblem-wrap" aria-hidden="true">
+        <div class="mc-emblem-frame">
+          <div class="mc-emblem-inner">
+            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
+          </div>
+        </div>
+      </div>
+      <h1 class="mc-title">Account Security</h1>
+      <p class="mc-subtitle">Manage optional Passkeys, 2FA TOTP authenticator, and login email alias</p>
+      <div class="mc-pills">
+        <span class="mc-pill mc-pill-cyan">FnxVM</span>
+        <span class="mc-pill mc-pill-violet"><!--HOST_LABEL--></span>
+        <span class="mc-pill mc-pill-emerald"><!--USERNAME--></span>
+      </div>
+    </div>
+
+    <div id="sec-alert" class="mc-alert" role="status" aria-live="polite" hidden>
+      <span class="alert-text"></span>
+    </div>
+
+    <div class="mc-sec-grid">
+      <section class="mc-card mc-sec-card" aria-labelledby="sec-account-heading">
+        <div class="mc-card-head">
+          <div>
+            <h2 id="sec-account-heading" class="mc-card-title">Login Identity</h2>
+            <p class="mc-card-sub">Sign in using either your username or optional email alias with your Argon2id password.</p>
+          </div>
+          <div class="mc-lock-badge" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          </div>
+        </div>
+        <div class="mc-field">
+          <span class="mc-label">Username</span>
+          <div class="mc-readonly-value" id="sec-username"><!--USERNAME--></div>
+        </div>
+        <form id="email-form" class="mc-form-stack" aria-labelledby="sec-account-heading">
+          <div class="mc-field">
+            <label class="mc-label" for="sec-email">Optional Email Alias</label>
+            <input id="sec-email" name="email" type="email" class="mc-input mc-input-plain" autocomplete="email" autocorrect="off" autocapitalize="none" spellcheck="false" maxlength="128" placeholder="admin@example.com">
+          </div>
+          <button id="email-save-btn" type="submit" class="mc-btn-primary">Save Email Alias</button>
+        </form>
+      </section>
+
+      <section class="mc-card mc-sec-card" aria-labelledby="sec-totp-heading">
+        <div class="mc-card-head">
+          <div>
+            <h2 id="sec-totp-heading" class="mc-card-title">Two-Factor Authentication (TOTP)</h2>
+            <p class="mc-card-sub">Optional 6-digit authenticator app verification with 8 single-use recovery codes.</p>
+          </div>
+          <span id="totp-status-pill" class="mc-status-badge">Disabled (optional)</span>
+        </div>
+
+        <div id="totp-disabled-view" class="mc-form-stack">
+          <button id="totp-start-btn" type="button" class="mc-btn-primary">Set up 2FA Authenticator</button>
+        </div>
+
+        <div id="totp-setup-view" class="mc-form-stack" hidden>
+          <p class="mc-helper-text">Scan this QR code with your authenticator app or enter the secret key manually, then confirm with a 6-digit code.</p>
+          <div class="mc-qr-box">
+            <img id="totp-qr-img" src="" alt="TOTP QR Code" width="220" height="220">
+          </div>
+          <div class="mc-field">
+            <span class="mc-label">Manual Secret Key (Base32)</span>
+            <code id="totp-manual-secret" class="mc-code-block"></code>
+          </div>
+          <form id="totp-confirm-form" class="mc-form-stack" aria-labelledby="sec-totp-heading">
+            <div class="mc-field">
+              <label class="mc-label" for="totp-confirm-code">6-Digit Verification Code</label>
+              <input id="totp-confirm-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocorrect="off" spellcheck="false" enterkeyhint="done" pattern="[0-9]{6}" maxlength="8" required class="mc-input mc-input-plain mc-mono-input" placeholder="123456">
+            </div>
+            <div class="mc-btn-row">
+              <button id="totp-confirm-btn" type="submit" class="mc-btn-primary">Verify and Enable 2FA</button>
+              <button id="totp-cancel-btn" type="button" class="mc-btn-secondary">Cancel</button>
+            </div>
+          </form>
+        </div>
+
+        <div id="totp-recovery-box" class="mc-recovery-box" hidden>
+          <h3 class="mc-recovery-title">Save Your Recovery Codes Now</h3>
+          <p class="mc-helper-text">Store these 8 single-use codes safely. They will not be shown again.</p>
+          <div id="totp-recovery-list" class="mc-recovery-grid"></div>
+          <button id="totp-copy-codes-btn" type="button" class="mc-btn-secondary">Copy Codes</button>
+        </div>
+
+        <div id="totp-enabled-view" class="mc-form-stack" hidden>
+          <p id="totp-recovery-count" class="mc-helper-text"></p>
+          <form id="totp-regen-form" class="mc-form-stack" aria-label="Regenerate recovery codes">
+            <div class="mc-field">
+              <label class="mc-label" for="totp-regen-password">Current Password (to regenerate recovery codes)</label>
+              <input id="totp-regen-password" name="password" type="password" autocomplete="current-password" required class="mc-input mc-input-plain" placeholder="Enter current password">
+            </div>
+            <button id="totp-regen-btn" type="submit" class="mc-btn-secondary">Regenerate 8 Recovery Codes</button>
+          </form>
+          <hr class="mc-section-divider">
+          <form id="totp-disable-form" class="mc-form-stack" aria-label="Disable two-factor authentication">
+            <div class="mc-field">
+              <label class="mc-label" for="totp-disable-password">Current Password (required to disable 2FA)</label>
+              <input id="totp-disable-password" name="password" type="password" autocomplete="current-password" required class="mc-input mc-input-plain" placeholder="Enter current password">
+            </div>
+            <button id="totp-disable-btn" type="submit" class="mc-btn-danger">Disable 2FA</button>
+          </form>
+        </div>
+      </section>
+
+      <section class="mc-card mc-sec-card mc-sec-card-wide" aria-labelledby="sec-passkeys-heading">
+        <div class="mc-card-head">
+          <div>
+            <h2 id="sec-passkeys-heading" class="mc-card-title">Passkeys (WebAuthn)</h2>
+            <p class="mc-card-sub">Optional passwordless sign-in with Touch ID, Face ID, Windows Hello, or hardware security keys.</p>
+          </div>
+          <div class="mc-lock-badge" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 18v3c0 .6.4 1 1 1h4v-3h3v-3h2l1.4-1.4a6.5 6.5 0 1 0-4-4Z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg>
+          </div>
+        </div>
+
+        <div id="passkey-unsupported-note" class="mc-alert mc-alert-warn" role="note" hidden>
+          <span class="alert-text">Passkeys require a supported browser over HTTPS or localhost. Password and 2FA remain available.</span>
+        </div>
+
+        <form id="passkey-register-form" class="mc-inline-register" aria-labelledby="sec-passkeys-heading" hidden>
+          <div class="mc-field mc-field-grow">
+            <label class="mc-label" for="passkey-new-name">Passkey Label (optional)</label>
+            <input id="passkey-new-name" name="name" type="text" maxlength="64" autocomplete="off" class="mc-input mc-input-plain" placeholder="Laptop, Phone, Security Key">
+          </div>
+          <button id="passkey-add-btn" type="submit" class="mc-btn-primary mc-btn-fit">Add Passkey</button>
+        </form>
+
+        <div id="passkey-list" class="mc-passkey-list">
+          <p id="passkey-empty" class="mc-helper-text">No passkeys registered yet. Password login continues to work normally.</p>
+        </div>
+      </section>
+    </div>
+
+    <p class="mc-footer">FnxVM Container Hypervisor &middot; Optional Passkey &amp; 2FA Security Center</p>
+  </main>
+</body>
+</html>

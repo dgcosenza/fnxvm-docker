@@ -9,11 +9,14 @@ set -Eeuo pipefail
 : "${WEB_TLS_SAN:=""}"               # Optional extra SANs for generated self-signed cert
 : "${WEB_AUTH:="gate"}"              # Web UI auth: gate (or Y, Argon2id default) | basic | N
 : "${WEB_USER:="fnxvm"}"             # Web UI username (separate from Windows USERNAME)
-: "${WEB_AUTH_DURATION:="14d"}"      # Default gate session duration (1d | 7d | 14d | 30d)
+: "${WEB_USER_EMAIL:=""}"            # Optional email alias accepted on the login page
+: "${WEB_AUTH_DURATION:="7d"}"       # Default gate session duration (1d | 7d | 14d | 30d)
 : "${WEB_AUTH_TRUST_PROXY:="N"}"     # Trust X-Forwarded-* / CF-Connecting-IP behind reverse proxy
 : "${WEB_AUTH_SECURE_COOKIE:="N"}"   # Force Secure __Host-fnxvm_session cookie
 : "${WEB_AUTH_RATE_LIMIT:="10"}"     # Max failed logins per rate window per IPv4 or IPv6 /64
 : "${WEB_AUTH_RATE_WINDOW:="300"}"   # Rate-limit window in seconds
+: "${WEB_AUTH_WEBAUTHN_RP_ID:=""}"   # Optional WebAuthn Passkey RP ID override
+: "${WEB_AUTH_WEBAUTHN_ORIGIN:=""}"  # Optional WebAuthn Passkey Origin override
 
 # Sanitize variables
 VNC_PORT=$(strip "$VNC_PORT")
@@ -24,11 +27,14 @@ WEB_TLS_KEY=$(strip "$WEB_TLS_KEY")
 WEB_TLS_SAN=$(strip "$WEB_TLS_SAN")
 WEB_AUTH=$(strip "$WEB_AUTH")
 WEB_USER=$(strip "$WEB_USER")
+WEB_USER_EMAIL=$(strip "$WEB_USER_EMAIL")
 WEB_AUTH_DURATION=$(strip "$WEB_AUTH_DURATION")
 WEB_AUTH_TRUST_PROXY=$(strip "$WEB_AUTH_TRUST_PROXY")
 WEB_AUTH_SECURE_COOKIE=$(strip "$WEB_AUTH_SECURE_COOKIE")
 WEB_AUTH_RATE_LIMIT=$(strip "$WEB_AUTH_RATE_LIMIT")
 WEB_AUTH_RATE_WINDOW=$(strip "$WEB_AUTH_RATE_WINDOW")
+WEB_AUTH_WEBAUTHN_RP_ID=$(strip "$WEB_AUTH_WEBAUTHN_RP_ID")
+WEB_AUTH_WEBAUTHN_ORIGIN=$(strip "$WEB_AUTH_WEBAUTHN_ORIGIN")
 [ -z "$WEB_USER" ] && WEB_USER="fnxvm"
 
 # Preserve root storage directory before OS-specific install scripts namespace STORAGE.
@@ -389,6 +395,23 @@ location = /auth/login {
     add_header Cache-Control "no-store, no-cache, must-revalidate, private" always;
 }
 
+location = /auth/mfa {
+    auth_request off;
+    client_max_body_size 8k;
+    proxy_pass http://unix:/run/shm/auth-gate.sock;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $http_host;
+    proxy_set_header X-FNXVM-TLS $https;
+    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+    proxy_set_header X-Forwarded-Host $http_x_forwarded_host;
+    proxy_set_header X-Forwarded-For $http_x_forwarded_for;
+    proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control "no-store, no-cache, must-revalidate, private" always;
+}
+
 location = /auth/logout {
     auth_request off;
     client_max_body_size 4k;
@@ -417,6 +440,58 @@ location = /auth/session {
     proxy_set_header X-FNXVM-TLS $https;
     proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
     proxy_set_header X-Forwarded-Host $http_x_forwarded_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control "no-store, no-cache, must-revalidate, private" always;
+}
+
+location ^~ /auth/passkey/ {
+    auth_request off;
+    client_max_body_size 32k;
+    proxy_pass http://unix:/run/shm/auth-gate.sock;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $http_host;
+    proxy_set_header X-FNXVM-TLS $https;
+    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+    proxy_set_header X-Forwarded-Host $http_x_forwarded_host;
+    proxy_set_header X-Forwarded-For $http_x_forwarded_for;
+    proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control "no-store, no-cache, must-revalidate, private" always;
+}
+
+location = /auth/security {
+    auth_request off;
+    proxy_pass http://unix:/run/shm/auth-gate.sock;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_pass_request_body off;
+    proxy_set_header Content-Length "";
+    proxy_set_header Host $http_host;
+    proxy_set_header X-FNXVM-TLS $https;
+    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+    proxy_set_header X-Forwarded-Host $http_x_forwarded_host;
+    proxy_set_header X-Forwarded-For $http_x_forwarded_for;
+    proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_hide_header Cache-Control;
+    add_header Cache-Control "no-store, no-cache, must-revalidate, private" always;
+}
+
+location ^~ /auth/security/ {
+    auth_request off;
+    client_max_body_size 32k;
+    proxy_pass http://unix:/run/shm/auth-gate.sock;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $http_host;
+    proxy_set_header X-FNXVM-TLS $https;
+    proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+    proxy_set_header X-Forwarded-Host $http_x_forwarded_host;
+    proxy_set_header X-Forwarded-For $http_x_forwarded_for;
+    proxy_set_header CF-Connecting-IP $http_cf_connecting_ip;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_hide_header Cache-Control;
     add_header Cache-Control "no-store, no-cache, must-revalidate, private" always;
@@ -488,7 +563,7 @@ configureGateCredentials() {
 
   if [ -n "$explicit_hash" ]; then
     if [[ "$explicit_hash" != \$argon2id\$* ]]; then
-      error "WEB_PASSWORD_HASH must be a valid Argon2id PHC string (\$argon2id\$v=19\$...)."
+      error "WEB_PASSWORD_HASH must be a valid Argon2id PHC string (\$argon2id\$v=19\$m=65536,t=4,p=1\$)."
       exit 2
     fi
     local payload
@@ -723,11 +798,17 @@ startAuthGate() {
   FNXVM_AUTH_SOCKET="$AUTH_GATE_SOCKET" \
   FNXVM_AUTH_SECRETS="$AUTH_GATE_SECRETS" \
   FNXVM_AUTH_DB="$AUTH_GATE_DB" \
+  WEB_USER_EMAIL="$WEB_USER_EMAIL" \
+  AUTH_USER_EMAIL="${AUTH_USER_EMAIL:-}" \
   WEB_AUTH_DURATION="$WEB_AUTH_DURATION" \
   WEB_AUTH_TRUST_PROXY="$WEB_AUTH_TRUST_PROXY" \
   WEB_AUTH_SECURE_COOKIE="$WEB_AUTH_SECURE_COOKIE" \
   WEB_AUTH_RATE_LIMIT="$WEB_AUTH_RATE_LIMIT" \
   WEB_AUTH_RATE_WINDOW="$WEB_AUTH_RATE_WINDOW" \
+  WEB_AUTH_WEBAUTHN_RP_ID="$WEB_AUTH_WEBAUTHN_RP_ID" \
+  WEB_AUTH_WEBAUTHN_ORIGIN="$WEB_AUTH_WEBAUTHN_ORIGIN" \
+  AUTH_WEBAUTHN_RP_ID="${AUTH_WEBAUTHN_RP_ID:-}" \
+  AUTH_WEBAUTHN_ORIGIN="${AUTH_WEBAUTHN_ORIGIN:-}" \
   WEB_TLS="$WEB_TLS" \
   /usr/local/bin/fnxvm-auth-gate >"$AUTH_GATE_LOG" 2>&1 &
 

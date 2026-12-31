@@ -43,8 +43,8 @@ Maintainer: Daniel G. Cosenza from FNX Labs
 
 ## Supported tags
 
-- `latest` — latest daily verified multi-arch build (`linux/amd64` + `linux/arm64`)
-- `<version>` — release version (e.g. `6.06.4`), `<version>-<YYYYMMDD>` (immutable; `.N` on same-day rebuilds), `sha-<short>`
+- `latest`: latest daily verified multi-arch build (`linux/amd64` + `linux/arm64`)
+- `<version>`: release version (e.g. `6.06.7`), `<version>-<YYYYMMDD>` (immutable; `.N` on same-day rebuilds), `sha-<short>`
 - Digest pinning (recommended): `dgcosenza/fnxvm@sha256:<digest>` / `ghcr.io/dgcosenza/fnxvm@sha256:<digest>` / `registry.gitlab.com/dgcosenza/containers/fnxvm@sha256:<digest>` (identical Cosign-signed digests)
 
 ## Supported guest operating systems
@@ -59,7 +59,7 @@ Set `OS=` (or `BOOT=<url>`, or `VERSION=` for Windows). Unknown `OS` values fail
 | `daemonarchy` | Daemonarchy (Hyprland on FreeBSD) | Latest stable; **FreeBSD 16.0-CURRENT, no LTS** | `amd64`, `arm64` (UEFI) | `jordanhubbard/daemonarchy` | SHA-256 on `.iso.xz` before `xz -dc` |
 | `haiku` | Haiku | Latest release (`R1/betaN`) | `amd64` only | `haiku-os.org` / CDN | SHA-256 (`.iso.sha256`) |
 | `omarchy` | Omarchy (Arch-based) | **Rolling; no LTS** | `amd64`, `arm64` | `omarchy.org` | SHA-256 + GPG (`.iso.sig`) |
-| `windows` | Windows (`VERSION=11`, `ltsc`, `iot-ltsc`, ...) | Official Microsoft endpoints | `amd64`, `arm64` (10/11) | Microsoft official | SHA-1/SHA-256 (`VERIFY=Y`) |
+| `windows` | Windows (`VERSION=11`, `ltsc`, `iot-ltsc`, `2025`) | Official Microsoft endpoints | `amd64`, `arm64` (10/11) | Microsoft official | SHA-1/SHA-256 (`VERIFY=Y`) |
 | *(unset + `BOOT=`)* | Custom ISO / raw / qcow2 / vmdk / vhdx | User URL or `/boot.iso` / `/boot.img` | `amd64`, `arm64` | User-specified | User-managed |
 
 > **Notes:** [Daemonarchy](https://github.com/jordanhubbard/daemonarchy) (Jordan Hubbard) is **not affiliated with Omarchy**; use `DISK_SIZE>=40G` and keep Internet access during install (~1,200 packages). Its `arm64` asset is a UEFI-only community-validation image. **Omarchy** is also rolling with no LTS.
@@ -104,7 +104,7 @@ services:
       CLIPBOARD: "Y"
       WEB_AUTH: "gate"
       WEB_USER: "fnxvm"
-      WEB_AUTH_DURATION: "14d"
+      WEB_AUTH_DURATION: "7d"
       WEB_PASSWORD_FILE: "/run/secrets/fnxvm_web_password"
       VNC_PASSWORD_FILE: "/run/secrets/fnxvm_vnc_password"
       # WEB_TLS: "Y"   # Built-in HTTPS/WSS on 8006 (or use a TLS reverse proxy with WEB_AUTH_TRUST_PROXY=Y)
@@ -131,7 +131,9 @@ volumes:
 ## Authentication
 
 - **Web UI (`8006`) - Built-in Rust Argon2id Gate (default: `WEB_AUTH=gate` / `Y`):** Protects `/`, `/vnc.html`, `/websockify`, `/status`, and `/audio` via nginx `auth_request` over an internal `0600` Unix socket (`/run/shm/auth-gate.sock`).
-  - Uses RFC 9106 **Argon2id** (`m=65536, t=4, p=1`), constant-time verification, bounded Argon2id concurrency semaphore, SQLite rate limiting (exact IPv4 and IPv6 `/64`), CSRF validation (`Sec-Fetch-Site` + `Origin`/`Referer`), signed `HttpOnly; SameSite=Lax` cookies (`__Host-fnxvm_session; Secure` automatically on HTTPS / `WEB_TLS=Y` or with `WEB_AUTH_SECURE_COOKIE=Y`), selectable session duration (`1d` / `7d` / `14d` / `30d`), and instant SQLite revocation via the built-in **Sign out** button in noVNC.
+  - Mission Control glass login UI with automatic Light/Dark theme toggle, strict Content Security Policy (zero inline scripts or styles), username or optional email alias sign-in (`WEB_USER_EMAIL` / `AUTH_USER_EMAIL` or self-service at `/auth/security`), and selectable session duration (`1d` / `7d` / `14d` / `30d`, default `7d`).
+  - Optional self-service **Passkeys (WebAuthn)** and **2FA TOTP (RFC 6238)** at `/auth/security` (linked from the noVNC control bar and splash header; disabled by default so password-only users sign in directly). Passkeys use discoverable credentials with Conditional UI, Signal API cleanup, and automatic RP ID/Origin resolution for `localhost` and HTTPS domains (or explicit `WEB_AUTH_WEBAUTHN_RP_ID` / `WEB_AUTH_WEBAUTHN_ORIGIN` overrides). TOTP secrets are AES-256-GCM encrypted at rest in SQLite with local server-rendered SVG QR codes, step replay protection, 5-attempt pending MFA lockout, and 8 single-use recovery codes.
+  - Uses RFC 9106 **Argon2id** (`m=65536, t=4, p=1`), constant-time verification with dummy-hash timing equalization, bounded Argon2id concurrency semaphore, SQLite rate limiting (exact IPv4 and IPv6 `/64`), CSRF validation (`Sec-Fetch-Site` + `Origin`/`Referer`), signed `HttpOnly; SameSite=Lax` cookies (`__Host-fnxvm_session; Secure` automatically on HTTPS / `WEB_TLS=Y` or with `WEB_AUTH_SECURE_COOKIE=Y`), and instant SQLite revocation via the built-in **Sign out** button in noVNC.
   - Configure `WEB_USER` (`fnxvm`) + `WEB_PASSWORD_FILE` / `WEB_PASSWORD` / `WEB_PASSWORD_HASH_FILE` / `WEB_PASSWORD_HASH`. If omitted on first start, generates a 24-char CSPRNG secret printed once and persists only its Argon2id hash (`0600`) in `/storage/.fnxvm-auth/secrets.env`.
   - When exposing port `8006` behind a TLS reverse proxy, set `WEB_AUTH_TRUST_PROXY=Y` and `WEB_AUTH_SECURE_COOKIE=Y` (or enable `WEB_TLS=Y`). Legacy HTTP Basic Auth remains available via `WEB_AUTH=basic`; `WEB_AUTH=N` disables Web UI auth (external proxy only).
 - **VNC (`5900`):** Always `password=on` (RFB type `2`) via QMP `set_password` (`VNC_PASSWORD_FILE`/`VNC_PASSWORD`, or auto-generated 8-char secret in `/storage/.fnxvm-vnc.secret`). **Never expose `5900` publicly** (unencrypted, 8-char cap); use noVNC over TLS.
@@ -178,10 +180,11 @@ Bidirectional copy/paste across **noVNC (`8006`)**, **VNC (`5900`)**, and **RDP 
 | `RDP` | `N` (Windows: on) | Forward guest `3389/tcp+udp` in user-mode networking for Linux/BSD `xrdp` (NAT forwards all non-reserved ports). |
 | `WEB_TLS` / `WEB_TLS_SAN` | `N` / `localhost` | Built-in HTTPS/WSS on `WEB_PORT` (`Y` persists self-signed ECDSA cert in `/storage/.fnxvm-tls.{crt,key}`). |
 | `WEB_TLS_CERT` / `WEB_TLS_KEY` | *(empty)* | Mounted PEM cert and key paths when `WEB_TLS=Y`. |
-| `WEB_AUTH` / `WEB_USER` | `gate` / `fnxvm` | Web UI auth mode (`gate` [Argon2id, default], `basic` [htpasswd], `N` [off]) and username. |
+| `WEB_AUTH` / `WEB_USER` / `WEB_USER_EMAIL` | `gate` / `fnxvm` / *(empty)* | Web UI auth mode (`gate` [Argon2id, default], `basic` [htpasswd], `N` [off]), username, and optional login email alias. |
 | `WEB_PASSWORD` / `WEB_PASSWORD_FILE` | *(auto-generated)* | Web UI password or secret file (Argon2id-hashed into `/storage/.fnxvm-auth/secrets.env`). |
-| `WEB_PASSWORD_HASH` / `WEB_PASSWORD_HASH_FILE` | *(empty)* | Pre-computed Argon2id PHC hash (`$argon2id$v=19$...`) for zero-plaintext deployments. |
-| `WEB_AUTH_DURATION` / `WEB_AUTH_TRUST_PROXY` / `WEB_AUTH_SECURE_COOKIE` | `14d` / `N` / `N` | Default session length (`1d`/`7d`/`14d`/`30d`), reverse-proxy header trust, and forced `Secure` `__Host-` cookie. |
+| `WEB_PASSWORD_HASH` / `WEB_PASSWORD_HASH_FILE` | *(empty)* | Pre-computed Argon2id PHC hash (`$argon2id$v=19$m=65536,t=4,p=1$`) for zero-plaintext deployments. |
+| `WEB_AUTH_DURATION` / `WEB_AUTH_TRUST_PROXY` / `WEB_AUTH_SECURE_COOKIE` | `7d` / `N` / `N` | Default session length (`1d`/`7d`/`14d`/`30d`), reverse-proxy header trust, and forced `Secure` `__Host-` cookie. |
+| `WEB_AUTH_WEBAUTHN_RP_ID` / `WEB_AUTH_WEBAUTHN_ORIGIN` | *(auto from Host)* | Optional WebAuthn Passkey RP ID and Origin overrides (also accepts `AUTH_WEBAUTHN_RP_ID` / `AUTH_WEBAUTHN_ORIGIN`). |
 | `VNC_PASSWORD` / `VNC_PASSWORD_FILE` | *(auto, 8 chars)* | Independent VNC RFB password or secret file (max 8 chars, applied via QMP). |
 | `SPICE` / `SPICE_PORT` | `N` / `5901` | Optional QMP-authenticated SPICE server. |
 | `RAM_SIZE` / `CPU_CORES` / `DISK_SIZE` | `4G` / `2` / `64G` | Guest RAM, vCPUs, and disk size (`>=40G` for `daemonarchy`). |
@@ -191,7 +194,7 @@ Bidirectional copy/paste across **noVNC (`8006`)**, **VNC (`5900`)**, and **RDP 
 | `USERNAME` / `PASSWORD` / `VERIFY` | `Docker` / `admin` / `Y` | Windows guest login (separate from `WEB_USER`) and ESD hash verification. |
 | `AUDIO` / `SAMBA` / `ARGUMENTS` / `DEBUG` | `N` / `Y` / *(empty)* / `N` | Browser audio, `/shared` Samba/9p, extra QEMU flags, verbose logs. |
 
-**Ports:** `8006/tcp` (noVNC HTTP/HTTPS), `5900/tcp` (VNC — keep local), `3389/tcp+udp` (RDP), `22/tcp` (SSH), optional `5901/tcp` (SPICE). **Volumes:** `/storage` (disks, NVRAM, auth/TLS state), optional `/shared`. **Users:** `root` (UID 0) for `/dev/kvm`/TAP; `vmuser` (UID/GID 1000) for CLI tools. **PID 1:** `tini`.
+**Ports:** `8006/tcp` (noVNC HTTP/HTTPS), `5900/tcp` (VNC, keep local), `3389/tcp+udp` (RDP), `22/tcp` (SSH), optional `5901/tcp` (SPICE). **Volumes:** `/storage` (disks, NVRAM, auth/TLS state), optional `/shared`. **Users:** `root` (UID 0) for `/dev/kvm`/TAP; `vmuser` (UID/GID 1000) for CLI tools. **PID 1:** `tini`.
 
 ## Healthcheck
 

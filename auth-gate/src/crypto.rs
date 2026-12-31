@@ -1,3 +1,7 @@
+use aes_gcm::{
+    Aes256Gcm, Nonce,
+    aead::{Aead, KeyInit, Payload},
+};
 use argon2::password_hash::SaltString;
 use argon2::{Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -44,6 +48,9 @@ pub const MAX_SESSION_TTL_SECS: i64 = DURATION_30D_SECS;
 
 const MAX_TOKEN_LEN: usize = 1024;
 const TOKEN_VERSION: &str = "v1";
+const TOTP_AEAD_VERSION_PREFIX: &str = "v1:";
+const TOTP_AEAD_AAD: &[u8] = b"fnxvm-auth-gate:totp-secret:v1";
+const RECOVERY_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 // Valid pre-computed RFC 9106 Argon2id hash (m=65536, t=4, p=1) over a fixed non-secret
 // placeholder so failed username or invalid-length attempts execute identical Argon2id work.
@@ -96,6 +103,24 @@ impl Argon2Gate {
         expected_user: String,
         expected_hash: String,
         candidate_user: String,
+        candidate_password: String,
+    ) -> Result<bool, VerifyBusyError> {
+        self.verify_credentials_with_email(
+            expected_user,
+            None,
+            expected_hash,
+            candidate_user,
+            candidate_password,
+        )
+        .await
+    }
+
+    pub async fn verify_credentials_with_email(
+        &self,
+        expected_user: String,
+        expected_email: Option<String>,
+        expected_hash: String,
+        candidate_user: String,
         mut candidate_password: String,
     ) -> Result<bool, VerifyBusyError> {
         let mut current = self.in_flight.load(Ordering::Acquire);
@@ -135,15 +160,31 @@ impl Argon2Gate {
             let _guard = guard;
             let _permit = permit;
 
-            let trimmed_user = candidate_user.trim();
-            let user_match = !expected_user.is_empty()
-                && trimmed_user.len() <= 128
-                && constant_time_eq_str(&expected_user, trimmed_user);
+            let candidate_norm = candidate_user.trim().to_ascii_lowercase();
+            let expected_user_norm = expected_user.trim().to_ascii_lowercase();
+            let valid_len = !candidate_norm.is_empty() && candidate_norm.len() <= 128;
+
+            let user_match = valid_len
+                && !expected_user_norm.is_empty()
+                && constant_time_eq_str(&expected_user_norm, &candidate_norm);
+
+            let email_match = match expected_email
+                .as_deref()
+                .map(|e| e.trim().to_ascii_lowercase())
+                .filter(|e| !e.is_empty())
+            {
+                Some(ref expected_email_norm) => {
+                    valid_len && constant_time_eq_str(expected_email_norm, &candidate_norm)
+                }
+                None => false,
+            };
+
+            let identifier_match = user_match | email_match;
 
             let pw_valid_len =
                 !candidate_password.is_empty() && candidate_password.len() <= MAX_PASSWORD_BYTES;
 
-            let (pw_to_check, hash_to_check) = if user_match && pw_valid_len {
+            let (pw_to_check, hash_to_check) = if identifier_match && pw_valid_len {
                 (candidate_password.as_str(), expected_hash.as_str())
             } else {
                 (DUMMY_PASSWORD_INPUT, DUMMY_ARGON2ID_HASH)
@@ -151,7 +192,7 @@ impl Argon2Gate {
 
             let verified = verify_argon2id_sync(pw_to_check, hash_to_check);
             candidate_password.zeroize();
-            user_match && pw_valid_len && verified
+            identifier_match && pw_valid_len && verified
         })
         .await
         .map_err(|_| VerifyBusyError::Busy)?;
@@ -174,6 +215,11 @@ pub fn constant_time_eq_str(a: &str, b: &str) -> bool {
     bool::from(da.as_slice().ct_eq(db.as_slice()))
 }
 
+pub fn sha256_hex(input: &str) -> String {
+    let digest = Sha256::digest(input.as_bytes());
+    hex::encode(digest)
+}
+
 pub fn generate_jti() -> String {
     let mut bytes = [0u8; 16];
     OsRng.fill_bytes(&mut bytes);
@@ -186,11 +232,140 @@ pub fn generate_session_secret() -> String {
     hex::encode(bytes)
 }
 
+pub fn generate_opaque_token() -> (String, String) {
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    let opaque = URL_SAFE_NO_PAD.encode(bytes);
+    let hash = sha256_hex(&opaque);
+    (opaque, hash)
+}
+
+pub fn generate_challenge_id() -> String {
+    let mut bytes = [0u8; 24];
+    OsRng.fill_bytes(&mut bytes);
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
 pub fn is_valid_jti(jti: &str) -> bool {
     jti.len() == 32
         && jti
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn hmac_sha256_raw(secret: &str, domain: &[u8], data: &[u8]) -> [u8; 32] {
+    let mut mac = <HmacSha256 as Mac>::new_from_slice(secret.as_bytes())
+        .expect("HMAC accepts any key size");
+    mac.update(domain);
+    mac.update(data);
+    let bytes = mac.finalize().into_bytes();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&bytes);
+    out
+}
+
+pub fn derive_csrf_token(session_secret: &str, jti: &str) -> String {
+    let mac = hmac_sha256_raw(session_secret, b"fnxvm-auth-gate:csrf:v1:", jti.as_bytes());
+    URL_SAFE_NO_PAD.encode(mac)
+}
+
+/// Derives a deterministic 16-byte WebAuthn user handle and its valid unpadded Base64URL string
+/// (22 chars, compliant with WebAuthn and Signal API validation).
+pub fn derive_passkey_user_id(session_secret: &str, auth_user: &str) -> ([u8; 16], String) {
+    let digest = hmac_sha256_raw(
+        session_secret,
+        b"fnxvm-auth-gate:webauthn-user-id:v1:",
+        auth_user.as_bytes(),
+    );
+    let mut user_id = [0u8; 16];
+    user_id.copy_from_slice(&digest[..16]);
+    let b64 = URL_SAFE_NO_PAD.encode(user_id);
+    (user_id, b64)
+}
+
+pub fn encrypt_totp_secret(session_secret: &str, raw_secret: &[u8]) -> Option<String> {
+    if session_secret.len() < 32 || raw_secret.is_empty() {
+        return None;
+    }
+    let key_bytes = hmac_sha256_raw(session_secret, b"fnxvm-auth-gate:totp-aead-key:v1", b"");
+    let cipher = Aes256Gcm::new_from_slice(&key_bytes).ok()?;
+    let mut nonce_bytes = [0u8; 12];
+    OsRng.fill_bytes(&mut nonce_bytes);
+    let nonce = Nonce::from_slice(&nonce_bytes);
+    let ciphertext = cipher
+        .encrypt(
+            nonce,
+            Payload {
+                msg: raw_secret,
+                aad: TOTP_AEAD_AAD,
+            },
+        )
+        .ok()?;
+    let mut combined = Vec::with_capacity(12 + ciphertext.len());
+    combined.extend_from_slice(&nonce_bytes);
+    combined.extend_from_slice(&ciphertext);
+    Some(format!(
+        "{TOTP_AEAD_VERSION_PREFIX}{}",
+        URL_SAFE_NO_PAD.encode(combined)
+    ))
+}
+
+pub fn decrypt_totp_secret(session_secret: &str, encoded: &str) -> Option<Vec<u8>> {
+    if session_secret.len() < 32 {
+        return None;
+    }
+    let payload_b64 = encoded.strip_prefix(TOTP_AEAD_VERSION_PREFIX)?;
+    let combined = URL_SAFE_NO_PAD.decode(payload_b64).ok()?;
+    if combined.len() <= 12 + 16 {
+        return None;
+    }
+    let (nonce_bytes, ciphertext) = combined.split_at(12);
+    let key_bytes = hmac_sha256_raw(session_secret, b"fnxvm-auth-gate:totp-aead-key:v1", b"");
+    let cipher = Aes256Gcm::new_from_slice(&key_bytes).ok()?;
+    let nonce = Nonce::from_slice(nonce_bytes);
+    cipher
+        .decrypt(
+            nonce,
+            Payload {
+                msg: ciphertext,
+                aad: TOTP_AEAD_AAD,
+            },
+        )
+        .ok()
+}
+
+pub fn normalize_recovery_code(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
+pub fn hash_recovery_code(session_secret: &str, normalized_code: &str) -> String {
+    let mac = hmac_sha256_raw(
+        session_secret,
+        b"fnxvm-auth-gate:recovery-code:v1:",
+        normalized_code.as_bytes(),
+    );
+    hex::encode(mac)
+}
+
+pub fn generate_recovery_codes(count: usize) -> Vec<String> {
+    let mut codes = Vec::with_capacity(count);
+    for _ in 0..count {
+        let mut raw = [0u8; 8];
+        OsRng.fill_bytes(&mut raw);
+        let mut s = String::with_capacity(9);
+        for (idx, b) in raw.iter().enumerate() {
+            if idx == 4 {
+                s.push('-');
+            }
+            let ch = RECOVERY_ALPHABET[(*b as usize) % RECOVERY_ALPHABET.len()] as char;
+            s.push(ch);
+        }
+        codes.push(s);
+    }
+    codes
 }
 
 pub fn validate_argon2id_phc(phc: &str) -> Result<(), String> {
@@ -321,7 +496,7 @@ pub fn issue_session_token(
     let payload_b64 = URL_SAFE_NO_PAD.encode(json);
     let signing_input = format!("{TOKEN_VERSION}.{payload_b64}");
 
-    let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).ok()?;
+    let mut mac = <HmacSha256 as Mac>::new_from_slice(secret.as_bytes()).ok()?;
     mac.update(signing_input.as_bytes());
     let sig_bytes = mac.finalize().into_bytes();
     let sig_b64 = URL_SAFE_NO_PAD.encode(sig_bytes);
@@ -357,7 +532,7 @@ pub fn verify_session_token(
     }
 
     let signing_input = format!("{TOKEN_VERSION}.{payload_b64}");
-    let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).ok()?;
+    let mut mac = <HmacSha256 as Mac>::new_from_slice(secret.as_bytes()).ok()?;
     mac.update(signing_input.as_bytes());
     mac.verify_slice(&sig_bytes).ok()?;
 

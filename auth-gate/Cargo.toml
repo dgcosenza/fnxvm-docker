@@ -1,31 +1,39 @@
 [package]
 name = "fnxvm-auth-gate"
-version = "1.0.0"
+version = "2.0.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
 authors = ["Daniel G. Cosenza from FNX Labs"]
-description = "Built-in MIT-licensed Argon2id authentication gate for FNXVM"
+description = "Built-in MIT-licensed Argon2id, Passkey, and TOTP authentication gate for FNXVM"
 publish = false
 
 [dependencies]
+aes-gcm = "0.10"
 argon2 = "0.5"
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 base64 = "0.22"
+data-encoding = "2"
 hex = "0.4"
 hmac = "0.12"
+qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
 rand = "0.8"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha1 = "0.10"
 sha2 = "0.10"
 subtle = "2"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 url = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+webauthn-rs-core = "0.6"
 zeroize = "1"
 
 [dev-dependencies]
 http-body-util = "0.1"
+p256 = { version = "0.14", features = ["ecdsa"] }
+serde_cbor_2 = "0.13"
 tower = { version = "0.5", features = ["util"] }
 
 [profile.release]

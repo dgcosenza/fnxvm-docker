@@ -6,8 +6,10 @@
 #
 # Security notes:
 # - Web UI (8006) enforces the built-in Rust Argon2id Authentication Gate by default
-#   (WEB_AUTH=gate) with signed session cookies, rate limiting, CSRF protection,
-#   selectable session duration (1d/7d/14d/30d), and instant logout revocation.
+#   (WEB_AUTH=gate) with Mission Control glass UI, optional username/email alias login,
+#   optional WebAuthn Passkeys and 2FA TOTP (/auth/security), signed session cookies,
+#   rate limiting, CSRF protection, selectable session duration (1d/7d/14d/30d, default 7d),
+#   and instant logout revocation.
 #   Provide strong passwords via Docker secret files below, or omit them on first
 #   start to auto-generate a strong password printed once in container logs.
 # - VNC (5900) requires RFB authentication (max 8 characters). Keep port 5900
@@ -51,7 +53,15 @@ services:
       # Built-in Rust Argon2id Authentication Gate (gate [default] | basic | N)
       WEB_AUTH: "gate"
       WEB_USER: "fnxvm"
-      WEB_AUTH_DURATION: "14d"
+      # Optional login/security page title and subtitle (max 80 chars, HTML-escaped):
+      # AUTH_TITLE: "FnxVM"
+      # AUTH_SUBTITLE: "Containerized Virtual Machine"
+      # Optional email alias accepted at sign-in (also configurable at /auth/security):
+      # WEB_USER_EMAIL: "admin@example.com"
+      WEB_AUTH_DURATION: "7d"
+      # Optional explicit WebAuthn Passkey RP ID / Origin overrides (auto-resolved from Host/X-Forwarded-Host by default):
+      # WEB_AUTH_WEBAUTHN_RP_ID: "vm.example.com"
+      # WEB_AUTH_WEBAUTHN_ORIGIN: "https://vm.example.com"
       # Set both to Y when exposing 8006 behind an HTTPS reverse proxy:
       # WEB_AUTH_TRUST_PROXY: "Y"
       # WEB_AUTH_SECURE_COOKIE: "Y"

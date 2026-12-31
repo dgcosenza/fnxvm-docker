@@ -20,8 +20,7 @@ Maintained by **Daniel G. Cosenza from FNX Labs**.
   - **Go builder:** `golang:1.27.5-trixie` pinned at `sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50`
   - **Rust builder:** `rust:1.100.1-slim-trixie` pinned at `sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e`
 - Vulnerability gate: **0 fixable findings of any severity** in Trivy and Grype (SBOM scan) (88 upstream-unfixed).
-- Published multi-arch digest (Docker Hub + GHCR + GitLab): `dgcosenza/fnxvm@sha256:1fca9f39804d008bbf69584400ef84d0f66d8f0dfb9b4aefc8f21b1d8f1b92be` (Cosign OIDC signed + SPDX/CycloneDX SBOM + SLSA L3 provenance).
-
+- Published multi-arch digest (Docker Hub + GHCR + GitLab): `dgcosenza/fnxvm@sha256:e56d50dd06349264ab64cbb85c156ce796801d2bc2f2b3fea7b646312653bf5a` (Cosign OIDC signed + SPDX/CycloneDX SBOM + SLSA L3 provenance).
 ---
 
 ## [6.06.7] — 2026-12-30

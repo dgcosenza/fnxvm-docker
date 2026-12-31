@@ -104,6 +104,8 @@ services:
       CLIPBOARD: "Y"
       WEB_AUTH: "gate"
       WEB_USER: "fnxvm"
+      AUTH_TITLE: "FnxVM"
+      AUTH_SUBTITLE: "Containerized Virtual Machine"
       WEB_AUTH_DURATION: "7d"
       WEB_PASSWORD_FILE: "/run/secrets/fnxvm_web_password"
       VNC_PASSWORD_FILE: "/run/secrets/fnxvm_vnc_password"
@@ -131,7 +133,7 @@ volumes:
 ## Authentication
 
 - **Web UI (`8006`) - Built-in Rust Argon2id Gate (default: `WEB_AUTH=gate` / `Y`):** Protects `/`, `/vnc.html`, `/websockify`, `/status`, and `/audio` via nginx `auth_request` over an internal `0600` Unix socket (`/run/shm/auth-gate.sock`).
-  - Mission Control glass login UI with automatic Light/Dark theme toggle, strict Content Security Policy (zero inline scripts or styles), username or optional email alias sign-in (`WEB_USER_EMAIL` / `AUTH_USER_EMAIL` or self-service at `/auth/security`), and selectable session duration (`1d` / `7d` / `14d` / `30d`, default `7d`).
+  - Mission Control glass login UI with customizable branding (`AUTH_TITLE`, default `FnxVM`; `AUTH_SUBTITLE`, default `Containerized Virtual Machine`), automatic Light/Dark theme toggle, strict Content Security Policy (zero inline scripts or styles), username or optional email alias sign-in (`WEB_USER_EMAIL` / `AUTH_USER_EMAIL` or self-service at `/auth/security`), and selectable session duration (`1d` / `7d` / `14d` / `30d`, default `7d`).
   - Optional self-service **Passkeys (WebAuthn)** and **2FA TOTP (RFC 6238)** at `/auth/security` (linked from the noVNC control bar and splash header; disabled by default so password-only users sign in directly). Passkeys use discoverable credentials with Conditional UI, Signal API cleanup, and automatic RP ID/Origin resolution for `localhost` and HTTPS domains (or explicit `WEB_AUTH_WEBAUTHN_RP_ID` / `WEB_AUTH_WEBAUTHN_ORIGIN` overrides). TOTP secrets are AES-256-GCM encrypted at rest in SQLite with local server-rendered SVG QR codes, step replay protection, 5-attempt pending MFA lockout, and 8 single-use recovery codes.
   - Uses RFC 9106 **Argon2id** (`m=65536, t=4, p=1`), constant-time verification with dummy-hash timing equalization, bounded Argon2id concurrency semaphore, SQLite rate limiting (exact IPv4 and IPv6 `/64`), CSRF validation (`Sec-Fetch-Site` + `Origin`/`Referer`), signed `HttpOnly; SameSite=Lax` cookies (`__Host-fnxvm_session; Secure` automatically on HTTPS / `WEB_TLS=Y` or with `WEB_AUTH_SECURE_COOKIE=Y`), and instant SQLite revocation via the built-in **Sign out** button in noVNC.
   - Configure `WEB_USER` (`fnxvm`) + `WEB_PASSWORD_FILE` / `WEB_PASSWORD` / `WEB_PASSWORD_HASH_FILE` / `WEB_PASSWORD_HASH`. If omitted on first start, generates a 24-char CSPRNG secret printed once and persists only its Argon2id hash (`0600`) in `/storage/.fnxvm-auth/secrets.env`.
@@ -181,6 +183,7 @@ Bidirectional copy/paste across **noVNC (`8006`)**, **VNC (`5900`)**, and **RDP 
 | `WEB_TLS` / `WEB_TLS_SAN` | `N` / `localhost` | Built-in HTTPS/WSS on `WEB_PORT` (`Y` persists self-signed ECDSA cert in `/storage/.fnxvm-tls.{crt,key}`). |
 | `WEB_TLS_CERT` / `WEB_TLS_KEY` | *(empty)* | Mounted PEM cert and key paths when `WEB_TLS=Y`. |
 | `WEB_AUTH` / `WEB_USER` / `WEB_USER_EMAIL` | `gate` / `fnxvm` / *(empty)* | Web UI auth mode (`gate` [Argon2id, default], `basic` [htpasswd], `N` [off]), username, and optional login email alias. |
+| `AUTH_TITLE` / `AUTH_SUBTITLE` | `FnxVM` / `Containerized Virtual Machine` | Optional HTML-escaped branding title and subtitle (max 80 chars) rendered on `/auth/login`, `/auth/security`, and `/auth/logout`. |
 | `WEB_PASSWORD` / `WEB_PASSWORD_FILE` | *(auto-generated)* | Web UI password or secret file (Argon2id-hashed into `/storage/.fnxvm-auth/secrets.env`). |
 | `WEB_PASSWORD_HASH` / `WEB_PASSWORD_HASH_FILE` | *(empty)* | Pre-computed Argon2id PHC hash (`$argon2id$v=19$m=65536,t=4,p=1$`) for zero-plaintext deployments. |
 | `WEB_AUTH_DURATION` / `WEB_AUTH_TRUST_PROXY` / `WEB_AUTH_SECURE_COOKIE` | `7d` / `N` / `N` | Default session length (`1d`/`7d`/`14d`/`30d`), reverse-proxy header trust, and forced `Secure` `__Host-` cookie. |

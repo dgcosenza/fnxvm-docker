@@ -7,8 +7,10 @@ use axum::http::{HeaderMap, Request, StatusCode, header};
 use axum::response::Response;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use fnxvm_auth_gate::config::{
-    GateConfig, PLAIN_COOKIE_NAME, PLAIN_MFA_PENDING_COOKIE_NAME, SECURE_COOKIE_NAME,
-    SECURE_MFA_PENDING_COOKIE_NAME, validate_next_path,
+    DEFAULT_AUTH_SUBTITLE, DEFAULT_AUTH_TITLE, GateConfig, MAX_AUTH_BRANDING_CHARS,
+    PLAIN_COOKIE_NAME, PLAIN_MFA_PENDING_COOKIE_NAME, SECURE_COOKIE_NAME,
+    SECURE_MFA_PENDING_COOKIE_NAME, resolve_branding_value, sanitize_branding_text,
+    validate_next_path,
 };
 use fnxvm_auth_gate::crypto::{
     DURATION_1D_SECS, DURATION_7D_SECS, DURATION_14D_SECS, DURATION_30D_SECS,
@@ -62,6 +64,26 @@ fn setup_with_options(
     webauthn_rp_id: Option<String>,
     webauthn_origin: Option<String>,
 ) -> Fixture {
+    setup_with_branding(
+        trust_proxy,
+        force_secure_cookie,
+        user_email,
+        webauthn_rp_id,
+        webauthn_origin,
+        None,
+        None,
+    )
+}
+
+fn setup_with_branding(
+    trust_proxy: bool,
+    force_secure_cookie: bool,
+    user_email: Option<String>,
+    webauthn_rp_id: Option<String>,
+    webauthn_origin: Option<String>,
+    auth_title: Option<&str>,
+    auth_subtitle: Option<&str>,
+) -> Fixture {
     let id = COUNTER.fetch_add(1, Ordering::Relaxed);
     let dir =
         std::env::temp_dir().join(format!("fnxvm-auth-gate-test-{}-{id}", std::process::id()));
@@ -94,6 +116,8 @@ fn setup_with_options(
         user_email,
         webauthn_rp_id,
         webauthn_origin,
+        auth_title: resolve_branding_value(auth_title, DEFAULT_AUTH_TITLE),
+        auth_subtitle: resolve_branding_value(auth_subtitle, DEFAULT_AUTH_SUBTITLE),
     };
 
     let state = Arc::new(AppState::from_config(cfg).unwrap());
@@ -2205,4 +2229,136 @@ async fn cswsh_origin_check_https_csrf_scheme_rightmost_xff_and_concurrent_tocto
         count_429 >= 7,
         "expected at least 7 throttled requests in burst, got {count_429}"
     );
+}
+
+#[tokio::test]
+async fn custom_auth_title_and_subtitle_render_html_escaped_with_safe_fallbacks() {
+    // Empty, whitespace-only, and control-char-only values fall back to defaults
+    assert_eq!(
+        resolve_branding_value(Some("   \t\r\n  "), DEFAULT_AUTH_TITLE),
+        "FnxVM"
+    );
+    assert_eq!(
+        resolve_branding_value(Some("\x00\x07\x1f"), DEFAULT_AUTH_SUBTITLE),
+        "Containerized Virtual Machine"
+    );
+
+    // Overlong strings are cleanly trimmed to MAX_AUTH_BRANDING_CHARS (80 chars)
+    let long_input = "A".repeat(120);
+    let truncated = sanitize_branding_text(&long_input, MAX_AUTH_BRANDING_CHARS).unwrap();
+    assert_eq!(truncated.chars().count(), MAX_AUTH_BRANDING_CHARS);
+
+    // XSS payload in AUTH_TITLE and AUTH_SUBTITLE must be HTML-escaped on login, security, and logout
+    let raw_title = "  Acme <script>alert(\"xss\")</script> & 'VM'  ";
+    let raw_subtitle = "<b>Private</b> \"Cloud\" & 'Lab'\nConsole";
+    let expected_title_html =
+        "Acme &lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt; &amp; &#39;VM&#39;";
+    let expected_subtitle_html = "&lt;b&gt;Private&lt;/b&gt; &quot;Cloud&quot; &amp; &#39;Lab&#39; Console";
+
+    let fx = setup_with_branding(
+        false,
+        false,
+        None,
+        None,
+        None,
+        Some(raw_title),
+        Some(raw_subtitle),
+    );
+
+    // 1. /auth/login renders escaped title and subtitle in <title>, <h1>, subtitle, button, and footer
+    let login_res = fx
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/auth/login")
+                .header("host", "localhost:8006")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login_res.status(), StatusCode::OK);
+    let login_html = read_text(login_res).await;
+    assert!(login_html.contains(&format!("<title>Sign in - {expected_title_html}</title>")));
+    assert!(login_html.contains(&format!(
+        "<h1 id=\"login-heading\" class=\"mc-title\">{expected_title_html}</h1>"
+    )));
+    assert!(login_html.contains(expected_subtitle_html));
+    assert!(!login_html.contains("<script>alert("));
+    assert!(!login_html.contains("<b>Private</b>"));
+    assert!(!login_html.to_ascii_lowercase().contains("fnx labs"));
+
+    // 2. Sign in and verify /auth/security renders escaped title and subtitle cleanly
+    let login_post = fx
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/auth/login")
+                .header("host", "localhost:8006")
+                .header("origin", "http://localhost:8006")
+                .header("sec-fetch-site", "same-origin")
+                .header("accept", "application/json")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    json!({
+                        "username": fx.user,
+                        "password": fx.password,
+                        "duration": "7d"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login_post.status(), StatusCode::OK);
+    let (tok, _, _) = extract_cookie(&login_post, PLAIN_COOKIE_NAME).unwrap();
+
+    let sec_res = fx
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/auth/security")
+                .header("host", "localhost:8006")
+                .header("cookie", format!("{PLAIN_COOKIE_NAME}={tok}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sec_res.status(), StatusCode::OK);
+    let sec_html = read_text(sec_res).await;
+    assert!(sec_html.contains(&format!(
+        "<title>Account Security - {expected_title_html}</title>"
+    )));
+    assert!(sec_html.contains(&format!(
+        "<h1 class=\"mc-title\">{expected_title_html} Security</h1>"
+    )));
+    assert!(sec_html.contains(expected_subtitle_html));
+    assert!(!sec_html.contains("<script>alert("));
+    assert!(!sec_html.contains("<b>Private</b>"));
+    assert!(!sec_html.to_ascii_lowercase().contains("fnx labs"));
+
+    // 3. /auth/logout also renders escaped title and subtitle
+    let logout_res = fx
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/auth/logout")
+                .header("host", "localhost:8006")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(logout_res.status(), StatusCode::OK);
+    let logout_html = read_text(logout_res).await;
+    assert!(logout_html.contains(&format!("<title>Sign out - {expected_title_html}</title>")));
+    assert!(logout_html.contains(expected_subtitle_html));
+    assert!(!logout_html.contains("<script>alert("));
 }

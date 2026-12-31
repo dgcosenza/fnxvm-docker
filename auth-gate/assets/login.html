@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <script src="/auth/assets/theme-init.js"></script>
-  <title>Sign in - FnxVM</title>
-  <meta name="description" content="Sign in to access your FnxVM virtual machine console with Argon2id, optional Passkeys, and 2FA authentication.">
+  <title>Sign in - <!--AUTH_TITLE--></title>
+  <meta name="description" content="Sign in to <!--AUTH_TITLE--> (<!--AUTH_SUBTITLE-->) with Argon2id, optional Passkeys, and 2FA authentication.">
   <meta name="robots" content="noindex, nofollow">
   <link rel="icon" type="image/svg+xml" href="/auth/assets/favicon.svg">
   <link rel="stylesheet" href="/auth/assets/login.css">
@@ -59,9 +59,9 @@
           </span>
         </div>
 
-        <h1 id="login-heading" class="mc-title">FnxVM</h1>
+        <h1 id="login-heading" class="mc-title"><!--AUTH_TITLE--></h1>
         <p class="mc-subtitle">
-          Protected virtual machine console and container hypervisor
+          <!--AUTH_SUBTITLE-->
         </p>
 
         <div class="mc-pills">
@@ -200,7 +200,7 @@
                 <path d="m9 12 2 2 4-4"/>
               </svg>
               <span class="mc-spinner" aria-hidden="true" hidden></span>
-              <span class="submit-label">Sign in to FnxVM</span>
+              <span class="submit-label">Sign in to <!--AUTH_TITLE--></span>
             </button>
           </form>
 
@@ -250,7 +250,7 @@
       </section>
 
       <p class="mc-footer">
-        FnxVM Container Hypervisor &middot; Built-in Rust Authentication Gate
+        <!--AUTH_TITLE--> &middot; <!--AUTH_SUBTITLE-->
       </p>
     </main>
   </div>

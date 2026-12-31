@@ -53,6 +53,9 @@ services:
       # Built-in Rust Argon2id Authentication Gate (gate [default] | basic | N)
       WEB_AUTH: "gate"
       WEB_USER: "fnxvm"
+      # Optional login/security page title and subtitle (max 80 chars, HTML-escaped):
+      # AUTH_TITLE: "FnxVM"
+      # AUTH_SUBTITLE: "Containerized Virtual Machine"
       # Optional email alias accepted at sign-in (also configurable at /auth/security):
       # WEB_USER_EMAIL: "admin@example.com"
       WEB_AUTH_DURATION: "7d"

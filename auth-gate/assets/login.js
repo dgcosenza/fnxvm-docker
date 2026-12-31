@@ -136,7 +136,7 @@
   var submitLabel = submitBtn.querySelector(".submit-label");
   var submitIcon = submitBtn.querySelector(".mc-btn-icon");
   var submitSpinner = submitBtn.querySelector(".mc-spinner");
-  var idleLabel = submitLabel ? submitLabel.textContent.trim() : "Sign in to FnxVM";
+  var idleLabel = submitLabel ? submitLabel.textContent.trim() : "Sign in";
   var passkeySupported = false;
   var webauthnAvailable = document.body.getAttribute("data-webauthn-available") === "1";
   var passkeyCount = parseInt(document.body.getAttribute("data-passkey-count") || "0", 10) || 0;

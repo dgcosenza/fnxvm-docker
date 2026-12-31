@@ -28,6 +28,8 @@ impl UiAssets {
     #[allow(clippy::too_many_arguments)]
     pub fn render_login_html(
         &self,
+        auth_title: &str,
+        auth_subtitle: &str,
         default_duration_secs: i64,
         next_path: &str,
         alert_type: Option<&str>,
@@ -55,8 +57,12 @@ impl UiAssets {
         let mfa_flag = if mfa_active { "1" } else { "0" };
         let pk_count_str = passkey_count.max(0).to_string();
         let webauthn_flag = if webauthn_available { "1" } else { "0" };
+        let escaped_title = html_escape(auth_title);
+        let escaped_subtitle = html_escape(auth_subtitle);
 
         LOGIN_HTML_TEMPLATE
+            .replace("<!--AUTH_TITLE-->", &escaped_title)
+            .replace("<!--AUTH_SUBTITLE-->", &escaped_subtitle)
             .replace("<!--ALERT_BANNER-->", &banner)
             .replace("<!--NEXT_VALUE-->", &html_escape(next_path))
             .replace("<!--DURATION_OPTIONS-->", &duration_options)
@@ -67,19 +73,25 @@ impl UiAssets {
 
     pub fn render_security_html(
         &self,
+        auth_title: &str,
+        auth_subtitle: &str,
         username: &str,
         display_host: &str,
         webauthn_available: bool,
     ) -> String {
         let webauthn_flag = if webauthn_available { "1" } else { "0" };
         SECURITY_HTML_TEMPLATE
+            .replace("<!--AUTH_TITLE-->", &html_escape(auth_title))
+            .replace("<!--AUTH_SUBTITLE-->", &html_escape(auth_subtitle))
             .replace("<!--USERNAME-->", &html_escape(username))
             .replace("<!--HOST_LABEL-->", &html_escape(display_host))
             .replace("<!--WEBAUTHN_AVAILABLE-->", webauthn_flag)
     }
 
-    pub fn render_logout_html(&self) -> String {
-        LOGOUT_HTML_TEMPLATE.to_string()
+    pub fn render_logout_html(&self, auth_title: &str, auth_subtitle: &str) -> String {
+        LOGOUT_HTML_TEMPLATE
+            .replace("<!--AUTH_TITLE-->", &html_escape(auth_title))
+            .replace("<!--AUTH_SUBTITLE-->", &html_escape(auth_subtitle))
     }
 
     pub fn apply_page_security_headers(&self, headers: &mut HeaderMap) {

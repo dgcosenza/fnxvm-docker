@@ -525,6 +525,8 @@ fn render_login_response(
     webauthn_available: bool,
 ) -> Response {
     let html = state.ui.render_login_html(
+        &state.config.auth_title,
+        &state.config.auth_subtitle,
         state.config.default_duration_secs,
         next_path,
         alert_type,
@@ -1040,7 +1042,9 @@ async fn handle_mfa_verify(
 }
 
 async fn handle_logout_page(State(state): State<Arc<AppState>>) -> Response {
-    let html = state.ui.render_logout_html();
+    let html = state
+        .ui
+        .render_logout_html(&state.config.auth_title, &state.config.auth_subtitle);
     let mut res = (StatusCode::OK, html).into_response();
     add_no_store_headers(res.headers_mut());
     state.ui.apply_page_security_headers(res.headers_mut());
@@ -1146,7 +1150,7 @@ async fn handle_passkey_login_options(
         serde_json::from_slice(&body).unwrap_or_default()
     };
 
-    let passkeys = PasskeyService::from_rp(&rp_ctx);
+    let passkeys = PasskeyService::from_rp(&rp_ctx, &state.config.auth_title);
     let (options, auth_state) = match passkeys.start_login() {
         Ok(pair) => pair,
         Err(_) => return empty_status(StatusCode::INTERNAL_SERVER_ERROR),
@@ -1336,7 +1340,7 @@ async fn handle_passkey_login_verify(
         );
     }
 
-    let passkeys = PasskeyService::from_rp(&rp_ctx);
+    let passkeys = PasskeyService::from_rp(&rp_ctx, &state.config.auth_title);
     let auth_result = match passkeys.finish_login(&pub_cred, &auth_state, &stored_cred) {
         Ok(res) => res,
         Err(_) => {
@@ -1450,9 +1454,13 @@ async fn handle_security_page(State(state): State<Arc<AppState>>, headers: Heade
 
     let display_host = state.config.display_host(&headers);
     let webauthn_available = state.config.resolve_webauthn_rp(&headers).is_ok();
-    let html = state
-        .ui
-        .render_security_html(&session.u, &display_host, webauthn_available);
+    let html = state.ui.render_security_html(
+        &state.config.auth_title,
+        &state.config.auth_subtitle,
+        &session.u,
+        &display_host,
+        webauthn_available,
+    );
     let mut res = (StatusCode::OK, html).into_response();
     add_no_store_headers(res.headers_mut());
     state.ui.apply_page_security_headers(res.headers_mut());
@@ -1592,7 +1600,7 @@ async fn handle_totp_start(State(state): State<Arc<AppState>>, headers: HeaderMa
     let account = state
         .resolve_effective_email(&secrets)
         .unwrap_or_else(|| secrets.auth_user.clone());
-    let otpauth_uri = totp::build_otpauth_uri("FnxVM", &account, &secret_b32);
+    let otpauth_uri = totp::build_otpauth_uri(&state.config.auth_title, &account, &secret_b32);
     let Some(qr_svg_data_uri) = totp::render_qr_svg_data_uri(&otpauth_uri) else {
         return empty_status(StatusCode::INTERNAL_SERVER_ERROR);
     };
@@ -1859,7 +1867,7 @@ async fn handle_passkey_register_options(
         .unwrap_or_else(|| secrets.auth_user.clone());
     let display_name = secrets.auth_user.clone();
 
-    let passkeys = PasskeyService::from_rp(&rp_ctx);
+    let passkeys = PasskeyService::from_rp(&rp_ctx, &state.config.auth_title);
     let (options, reg_state) = match passkeys.start_registration(
         &user_id_bytes,
         &user_name,
@@ -1979,7 +1987,7 @@ async fn handle_passkey_register_verify(
         );
     };
 
-    let passkeys = PasskeyService::from_rp(&rp_ctx);
+    let passkeys = PasskeyService::from_rp(&rp_ctx, &state.config.auth_title);
     let registered = match passkeys.finish_registration(
         &reg_cred,
         &reg_state,

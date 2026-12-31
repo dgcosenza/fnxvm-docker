@@ -26,6 +26,9 @@ pub const DEFAULT_ARGON2_MAX_CONCURRENCY: usize = 2;
 pub const DEFAULT_ARGON2_MAX_WAITERS: usize = 16;
 pub const DEFAULT_RATE_LIMIT_MAX: i64 = 10;
 pub const DEFAULT_RATE_LIMIT_WINDOW_SECS: i64 = 300;
+pub const DEFAULT_AUTH_TITLE: &str = "FnxVM";
+pub const DEFAULT_AUTH_SUBTITLE: &str = "Containerized Virtual Machine";
+pub const MAX_AUTH_BRANDING_CHARS: usize = 80;
 
 pub fn parse_env_bool(raw: &str) -> bool {
     matches!(
@@ -93,6 +96,38 @@ fn env_non_empty(key: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Sanitizes user-configurable branding text (e.g., `AUTH_TITLE` / `AUTH_SUBTITLE`):
+/// strips control characters, collapses whitespace, trims edges, truncates cleanly to
+/// `max_chars` Unicode scalar values, and returns `None` when empty so callers fall back
+/// to defaults. Callers still HTML-escape output before rendering into templates.
+pub fn sanitize_branding_text(raw: &str, max_chars: usize) -> Option<String> {
+    let mut normalized = String::with_capacity(raw.len().min(max_chars));
+    let mut last_was_space = true;
+    for ch in raw.chars() {
+        if ch.is_control() || ch.is_whitespace() {
+            if !last_was_space {
+                normalized.push(' ');
+                last_was_space = true;
+            }
+        } else {
+            normalized.push(ch);
+            last_was_space = false;
+        }
+    }
+    let truncated: String = normalized.trim().chars().take(max_chars).collect();
+    let final_trimmed = truncated.trim();
+    if final_trimmed.is_empty() {
+        None
+    } else {
+        Some(final_trimmed.to_string())
+    }
+}
+
+pub fn resolve_branding_value(raw: Option<&str>, fallback: &str) -> String {
+    raw.and_then(|v| sanitize_branding_text(v, MAX_AUTH_BRANDING_CHARS))
+        .unwrap_or_else(|| fallback.to_string())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebAuthnRpContext {
     pub rp_id: String,
@@ -115,6 +150,8 @@ pub struct GateConfig {
     pub user_email: Option<String>,
     pub webauthn_rp_id: Option<String>,
     pub webauthn_origin: Option<String>,
+    pub auth_title: String,
+    pub auth_subtitle: String,
 }
 
 impl GateConfig {
@@ -176,6 +213,18 @@ impl GateConfig {
             .or_else(|| env_non_empty("FNXVM_WEBAUTHN_ORIGIN"))
             .and_then(|raw| normalize_webauthn_origin(&raw).map(|(_, s)| s));
 
+        let auth_title = env_non_empty("AUTH_TITLE")
+            .or_else(|| env_non_empty("WEB_AUTH_TITLE"))
+            .or_else(|| env_non_empty("FNXVM_AUTH_TITLE"))
+            .and_then(|raw| sanitize_branding_text(&raw, MAX_AUTH_BRANDING_CHARS))
+            .unwrap_or_else(|| DEFAULT_AUTH_TITLE.to_string());
+
+        let auth_subtitle = env_non_empty("AUTH_SUBTITLE")
+            .or_else(|| env_non_empty("WEB_AUTH_SUBTITLE"))
+            .or_else(|| env_non_empty("FNXVM_AUTH_SUBTITLE"))
+            .and_then(|raw| sanitize_branding_text(&raw, MAX_AUTH_BRANDING_CHARS))
+            .unwrap_or_else(|| DEFAULT_AUTH_SUBTITLE.to_string());
+
         Self {
             socket_path,
             secrets_path,
@@ -190,6 +239,8 @@ impl GateConfig {
             user_email,
             webauthn_rp_id,
             webauthn_origin,
+            auth_title,
+            auth_subtitle,
         }
     }
 
@@ -538,7 +589,7 @@ impl GateConfig {
 
     pub fn display_host(&self, headers: &HeaderMap) -> String {
         self.primary_request_host(headers)
-            .unwrap_or_else(|| "FnxVM".to_string())
+            .unwrap_or_else(|| self.auth_title.clone())
     }
 
     fn primary_request_host(&self, headers: &HeaderMap) -> Option<String> {

@@ -10,7 +10,6 @@ use webauthn_rs_core::proto::{
 };
 
 const ZERO_AAGUID: &str = "00000000-0000-0000-0000-000000000000";
-const RP_DISPLAY_NAME: &str = "FnxVM";
 
 pub struct PasskeyService {
     core: WebauthnCore,
@@ -27,9 +26,14 @@ pub struct RegisteredPasskey {
 }
 
 impl PasskeyService {
-    pub fn from_rp(ctx: &WebAuthnRpContext) -> Self {
+    pub fn from_rp(ctx: &WebAuthnRpContext, rp_display_name: &str) -> Self {
+        let display = if rp_display_name.trim().is_empty() {
+            "FnxVM"
+        } else {
+            rp_display_name.trim()
+        };
         let core = WebauthnCore::new_unsafe_experts_only(
-            RP_DISPLAY_NAME,
+            display,
             &ctx.rp_id,
             vec![ctx.origin.clone()],
             Duration::from_secs(300),

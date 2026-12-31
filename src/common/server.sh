@@ -17,6 +17,8 @@ set -Eeuo pipefail
 : "${WEB_AUTH_RATE_WINDOW:="300"}"   # Rate-limit window in seconds
 : "${WEB_AUTH_WEBAUTHN_RP_ID:=""}"   # Optional WebAuthn Passkey RP ID override
 : "${WEB_AUTH_WEBAUTHN_ORIGIN:=""}"  # Optional WebAuthn Passkey Origin override
+: "${AUTH_TITLE:=""}"                # Optional login/security page title (default: FnxVM)
+: "${AUTH_SUBTITLE:=""}"             # Optional login/security page subtitle (default: Containerized Virtual Machine)
 
 # Sanitize variables
 VNC_PORT=$(strip "$VNC_PORT")
@@ -809,6 +811,10 @@ startAuthGate() {
   WEB_AUTH_WEBAUTHN_ORIGIN="$WEB_AUTH_WEBAUTHN_ORIGIN" \
   AUTH_WEBAUTHN_RP_ID="${AUTH_WEBAUTHN_RP_ID:-}" \
   AUTH_WEBAUTHN_ORIGIN="${AUTH_WEBAUTHN_ORIGIN:-}" \
+  AUTH_TITLE="${AUTH_TITLE:-}" \
+  AUTH_SUBTITLE="${AUTH_SUBTITLE:-}" \
+  WEB_AUTH_TITLE="${WEB_AUTH_TITLE:-}" \
+  WEB_AUTH_SUBTITLE="${WEB_AUTH_SUBTITLE:-}" \
   WEB_TLS="$WEB_TLS" \
   /usr/local/bin/fnxvm-auth-gate >"$AUTH_GATE_LOG" 2>&1 &
 

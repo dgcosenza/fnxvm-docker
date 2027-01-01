@@ -31,6 +31,8 @@
 [![FNX Labs Catalog](https://img.shields.io/badge/catalog-FNX%20Labs-0b1020?logo=githubpages&logoColor=white)](https://dgcosenza.github.io/)
 [![Retention Policy](https://img.shields.io/endpoint?url=https%3A%2F%2Fdgcosenza.github.io%2Fbadges%2Fcatalog%2Fretention.json)](https://dgcosenza.github.io/#retention-policy)
 
+> **What it is for (Web Desktops, Remote & VMs):** Run full Windows, Linux, or BSD virtual machines inside a single Docker container using QEMU/KVM with browser noVNC, RDP, GPU/Vulkan acceleration, and built-in Argon2id login security.
+
 Maintainer: Daniel G. Cosenza from FNX Labs
 
 **FNXVM** is a multi-OS QEMU/KVM virtual machine container on **Debian 13.8 (`debian:13.8-slim`)**. It combines [`qemus/qemu`](https://github.com/qemus/qemu) and [`dockur/windows`](https://github.com/dockur/windows) with an authenticated **noVNC** web viewer protected by a built-in **Rust Argon2id Authentication Gate** (`WEB_AUTH=gate`, optional built-in **HTTPS/WSS** via `WEB_TLS=Y`), password-protected **VNC**, **RDP** (`3389`), universal bidirectional **clipboard** (`qemu-vdagent`, RFB Extended Clipboard, and browser Async Clipboard API), **hardware Vulkan acceleration** (`GPU=venus` via VirtIO-GPU Venus), and **optional PCIe GPU passthrough** (`VFIO_PCI`).

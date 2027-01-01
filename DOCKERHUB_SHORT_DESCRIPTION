@@ -1,1 +1,1 @@
-FNXVM: QEMU/KVM multi-OS VMs on Debian 13 with Argon2id gate, Vulkan (Venus), VFIO, noVNC & RDP
+FNXVM: Run Windows/Linux/BSD QEMU/KVM VMs in Docker with noVNC, RDP & Argon2id gate. Debian 13.

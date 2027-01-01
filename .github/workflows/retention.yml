@@ -34,7 +34,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: dgcosenza/dgcosenza.github.io/.github/workflows/reusable-retention.yml@0be0b9bef83ce52eef0da91d1685ef46c9b6ed3f
+    uses: dgcosenza/dgcosenza.github.io/.github/workflows/reusable-retention.yml@6780e516f05b7b79dbb169796a48cd8708942d2f
     with:
       dry_run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
       policy_ref: 0be0b9bef83ce52eef0da91d1685ef46c9b6ed3f
